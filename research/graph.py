@@ -1,4 +1,4 @@
-"""Run the shared Agent Loop stages as a LangGraph state graph."""
+"""Run the shared research loop stages as a LangGraph state graph."""
 
 from collections.abc import Callable
 from typing import Any

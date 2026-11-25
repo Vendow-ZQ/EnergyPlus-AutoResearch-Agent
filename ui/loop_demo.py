@@ -3,7 +3,7 @@
 from collections.abc import Generator
 from typing import Any, Literal
 
-from .loop import LoopEvent, LoopInput, LoopState, Observation, ToolCall, make_nodes, stream_python
+from ..research.loop import LoopEvent, LoopInput, LoopState, Observation, ToolCall, make_nodes, stream_python
 
 
 Engine = Literal["python", "langgraph"]
@@ -38,7 +38,7 @@ def demo_events(engine: Engine, inputs: LoopInput) -> Generator[LoopEvent, None,
         yield from stream_python(inputs, nodes)
         return
 
-    from .graph import build_loop
+    from ..research.graph import build_loop
 
     graph = build_loop(plan=demo_plan, execute=demo_execute, observe=demo_observe)
     config = {"recursion_limit": max(5, 3 * inputs["max_rounds"] + 5)}

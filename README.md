@@ -22,42 +22,32 @@
 
 ## 文件结构
 
-当前原型有 7 个 Python 文件直接位于仓库根目录。下面是分包后的目标结构。已有功能随对应阶段迁入，新增模块直接放进所属子包。根目录承载文档、入口和跨模块共享的数据契约。
+下面是当前的实际目录。现有命令行、聊天和离线演示归入 `ui/`，循环和模型调用归入 `research/`。目录中标明待开发的部分将按 SOP 接入。
 
 ```text
 TRA/
 ├── README.md、ARCHITECTURE.md、DEVELOPMENT_SOP.md
 ├── pyproject.toml、requirements.txt、.gitignore
-├── __init__.py                      Python 包入口
-├── __main__.py                       计划中的统一入口 python -m agent
-├── contracts.py                     各子包共享的模型清单、契约、动作和结果
-├── ui/                              从终端发起任务和展示结果
+├── __init__.py、__main__.py           Python 包与 python -m agent 入口
+├── cli.py、chat_session.py、model_client.py
+│                                    原命令的兼容入口
+├── ui/                              终端入口和展示
 │   ├── cli.py、tui.py                命令行与终端界面
-│   └── chat_session.py、loop_demo.py 聊天会话及可运行示例
-├── research/                        执行和管理一个研究批次
-│   ├── application.py               CLI/TUI 共用的应用入口
-│   ├── loop.py、graph.py             循环节点及 LangGraph 路由
-│   ├── planner.py、context.py        规划策略、观察与证据摘要
-│   ├── model_client.py               LLM 调用
-│   └── tools.py、store.py            工具准入、账本、预算和事件
-├── energyplus/                      模型适配与执行
-│   ├── catalog.py                   登记、选择和核验建筑模型版本
-│   ├── model_ops.py                 对象定位、ModelPatch、回读与差异
-│   ├── openstudio.py、native.py     案例构建与原生 IDF/epJSON 适配
-│   └── simulation.py                跑情景、核对作业及产物
-├── metrics/                         结果读取、计算与比较
-│   ├── outputs.py                   SQL 和输出元数据
-│   ├── resilience.py、annual.py     韧性、年能耗及冷热负荷
-│   └── compare.py                   同条件差值、约束、结果摘要
-├── configs/                         可版本化的实验配置
-│   ├── examples/                    模拟用例、通用年度任务模板
-│   └── cases/                       桃源、荔园的论文任务配置
+│   └── chat_session.py、loop_demo.py 聊天会话及离线演示
+├── research/                        研究批次的执行与控制
+│   ├── loop.py、graph.py            循环节点及 LangGraph 路由
+│   └── model_client.py               LLM 调用
+├── energyplus/                      模型登记、改模与仿真，待开发
+├── metrics/                         结果读取、计算与比较，待开发
+├── configs/
+│   ├── examples/                    演示用例，待添加
+│   └── cases/                       桃源、荔园任务配置，待添加
 └── tests/
     ├── test_graph.py                循环测试
-    └── integration/                 历史产物、真实仿真、跨模型验收
+    └── integration/                 真实仿真和跨模型验收，待开发
 ```
 
-平时只需按四个问题找代码：改界面去 `ui/`，改 Agent 行为去 `research/`，改物理模型和求解过程去 `energyplus/`，改指标去 `metrics/`。迁移期间现有 CLI 命令继续通过兼容入口使用。等项目需要作为独立 Python 包安装和发布时，再评估引入 `src/` 安装布局。[Python Packaging 指南](https://packaging.python.org/en/latest/discussions/src-layout-vs-flat-layout/)
+实际新增文件跟随开发阶段。共享任务类型放根目录的 `contracts.py`，应用入口、规划、工具与账本放 `research/`。模型登记、改模和求解放 `energyplus/`，输出读取、短期与年度指标放 `metrics/`。[模块与接口](ARCHITECTURE.md) · [开发顺序](DEVELOPMENT_SOP.md)
 
 ## 实验工作区与版本
 
@@ -80,14 +70,14 @@ Git 管理代码、配置模板和算法版本。模型版本由清单、内容�
 
 ## 使用入口
 
-源码位于仓库根目录，安装后以 `agent` 为 Python 包名。首次使用在仓库根目录创建环境并安装。
+源码位于仓库根目录，安装后以 `agent` 为 Python 包名。首次使用在仓库根目录安装。
 
 ```bash
 python3.12 -m venv .venv
 .venv/bin/python -m pip install -e .
 ```
 
-文本会话读取根目录的 `.env` 或环境变量，按会话 ID 在 `.sessions/` 续接。真实仿真使用原项目工作区的模型、天气及工具。
+文本会话读取根目录的 `.env` 或环境变量，按会话 ID 在 `.sessions/` 续接。真实仿真需要原项目工作区的模型、天气及工具。
 
 ```bash
 .venv/bin/python -m agent.chat_session --help
@@ -96,16 +86,16 @@ python3.12 -m venv .venv
 Agent Loop 已可用本地占位实现运行。演示的第二轮会读取第一轮观察，并在第二轮返回演示目标达成。将 `--max-rounds` 改为 `1` 可以验证轮数用尽时退出。
 
 ```bash
-.venv/bin/python -m agent.cli demo --goal '验证 Agent Loop' --max-rounds 3
+.venv/bin/python -m agent demo --goal '验证 Agent Loop' --max-rounds 3
 ```
 
 在交互终端运行 TUI 可以向已配置的模型连续发消息。按 `Enter` 发送，`Ctrl+J` 换行，`Page Up` 或 `Page Down` 浏览历史，`Esc` 退出。使用同一 `--session` 和 `--profile` 重新打开时可接着聊。`--model` 临时覆盖当前 API 配置的默认模型。
 
 ```bash
-.venv/bin/python -m agent.cli tui --session thermal
+.venv/bin/python -m agent tui --session thermal
 ```
 
-直接在终端比较两种实现时，可用 `demo --engine python` 运行标准库版本，或用 `demo --engine langgraph` 运行图版本。
+直接在终端比较两种实现时，可用 `demo --engine python` 运行标准库版本，或用 `demo --engine langgraph` 运行图版本。原有 `python -m agent.cli`、`python -m agent.chat_session` 和 `python -m agent.model_client` 仍可使用。
 
 接下来先在终端接入“选建筑模型、勾选指标、确认任务草稿”。下一阶段再把草稿接到实验契约与模拟循环。实验 CLI 随后提供 `run`、`status`、`resume` 和 `cancel`。[开发 SOP](DEVELOPMENT_SOP.md)
 

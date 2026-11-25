@@ -10,7 +10,7 @@ requires-python = ">=3.12"
 dynamic = ["dependencies"]
 
 [tool.setuptools]
-packages = ["agent"]
+packages = ["agent", "agent.ui", "agent.research", "agent.energyplus", "agent.metrics"]
 package-dir = { agent = "." }
 
 [tool.setuptools.dynamic]

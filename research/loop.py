@@ -1,4 +1,4 @@
-"""Agent Loop stages and a runner that uses only the Python standard library."""
+"""Shared research loop stages and their standard-library runner."""
 
 from collections.abc import Callable, Iterator
 from typing import Any, Literal, NotRequired, TypedDict

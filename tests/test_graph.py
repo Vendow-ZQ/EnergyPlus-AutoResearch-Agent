@@ -1,8 +1,8 @@
 import unittest
 from unittest.mock import Mock
 
-from agent.graph import build_loop
-from agent.loop_demo import demo_events
+from agent.research.graph import build_loop
+from agent.ui.loop_demo import demo_events
 
 
 class AgentLoopTest(unittest.TestCase):

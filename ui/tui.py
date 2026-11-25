@@ -8,8 +8,8 @@ from concurrent.futures import Future
 from pathlib import Path
 from threading import Thread
 
+from ..research.model_client import DEFAULT_PROFILE, load_config, normalize_profile
 from .chat_session import DATABASE, ModelOptions, load_history, send_message
-from .model_client import DEFAULT_PROFILE, load_config, normalize_profile
 
 
 def cell_width(character: str) -> int:
