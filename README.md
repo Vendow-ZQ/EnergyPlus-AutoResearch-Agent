@@ -22,13 +22,14 @@
 
 ## 文件结构
 
-当前原型有 7 个 Python 文件直接位于 `agent/`。下面是分包后的目标结构。已有功能随对应阶段迁入，新增模块直接放进所属子包。根目录承载文档、入口和跨模块共享的数据契约。
+当前原型有 7 个 Python 文件直接位于仓库根目录。下面是分包后的目标结构。已有功能随对应阶段迁入，新增模块直接放进所属子包。根目录承载文档、入口和跨模块共享的数据契约。
 
 ```text
-agent/
+TRA/
 ├── README.md、ARCHITECTURE.md、DEVELOPMENT_SOP.md
-├── requirements.txt、.gitignore
-├── __init__.py、__main__.py           包入口，目标命令为 python -m agent
+├── pyproject.toml、requirements.txt、.gitignore
+├── __init__.py                      Python 包入口
+├── __main__.py                       计划中的统一入口 python -m agent
 ├── contracts.py                     各子包共享的模型清单、契约、动作和结果
 ├── ui/                              从终端发起任务和展示结果
 │   ├── cli.py、tui.py                命令行与终端界面
@@ -79,7 +80,14 @@ Git 管理代码、配置模板和算法版本。模型版本由清单、内容�
 
 ## 使用入口
 
-当前可以从包含 `agent/` 的仓库根目录查看文本会话入口。示例使用该根目录下已安装 Agent 依赖的 `.venv`。文本会话复用已配置的模型，支持按会话 ID 续接。实验入口随开发新增，真实仿真需要原项目工作区的模型、天气及工具。
+源码位于仓库根目录，安装后以 `agent` 为 Python 包名。首次使用在仓库根目录创建环境并安装。
+
+```bash
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -e .
+```
+
+文本会话读取根目录的 `.env` 或环境变量，按会话 ID 在 `.sessions/` 续接。真实仿真使用原项目工作区的模型、天气及工具。
 
 ```bash
 .venv/bin/python -m agent.chat_session --help
@@ -99,6 +107,6 @@ Agent Loop 已可用本地占位实现运行。演示的第二轮会读取第一
 
 直接在终端比较两种实现时，可用 `demo --engine python` 运行标准库版本，或用 `demo --engine langgraph` 运行图版本。
 
-接下来在循环的规划、执行和观察入口接入模拟实验及最小契约。实验 CLI 随模块接入提供 `run`、`status`、`resume` 和 `cancel`，其中恢复和取消以作业管理验收为准。[开发 SOP](DEVELOPMENT_SOP.md)
+接下来先在终端接入“选建筑模型、勾选指标、确认任务草稿”。下一阶段再把草稿接到实验契约与模拟循环。实验 CLI 随后提供 `run`、`status`、`resume` 和 `cancel`。[开发 SOP](DEVELOPMENT_SOP.md)
 
 基准模型、历史断电批次和原始输出留在原目录，配置以版本和指纹引用。每次新运行写入独立产物目录，按候选、作业和实际尝试关联。模型凭证沿用本机配置，产物与配置示例仅记录模型标识和公开运行参数。

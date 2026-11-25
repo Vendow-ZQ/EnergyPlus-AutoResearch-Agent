@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "energyplus-autoresearch-agent"
+version = "0.1.0"
+readme = "README.md"
+requires-python = ">=3.12"
+dynamic = ["dependencies"]
+
+[tool.setuptools]
+packages = ["agent"]
+package-dir = { agent = "." }
+
+[tool.setuptools.dynamic]
+dependencies = { file = ["requirements.txt"] }
