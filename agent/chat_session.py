@@ -43,6 +43,26 @@ builder.add_edge(START, "respond")
 builder.add_edge("respond", END)
 
 
+def profile_database(database: Path, profile: str) -> Path:
+    profile = normalize_profile(profile)
+    if profile == DEFAULT_PROFILE:
+        return database
+    return database.parent / "profiles" / profile / database.name
+
+
+def load_history(
+    session_id: str, database: Path = DATABASE, *, profile: str = DEFAULT_PROFILE
+) -> list[dict[str, str]]:
+    """Read the completed turns saved by either chat interface."""
+    database = profile_database(database, profile)
+    if not database.is_file():
+        return []
+    with SqliteSaver.from_conn_string(str(database)) as saver:
+        graph = builder.compile(checkpointer=saver)
+        state = graph.get_state({"configurable": {"thread_id": session_id}})
+    return state.values.get("messages", [])
+
+
 def send_message(
     session_id: str,
     prompt: str,
@@ -55,8 +75,7 @@ def send_message(
         raise ValueError("会话 ID 和消息不能为空。")
 
     profile = normalize_profile(profile)
-    if profile != DEFAULT_PROFILE:
-        database = database.parent / "profiles" / profile / database.name
+    database = profile_database(database, profile)
     database.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     session_key = hashlib.sha256(session_id.encode("utf-8")).hexdigest()
     lock_path = database.with_suffix(f".{session_key}.lock")
