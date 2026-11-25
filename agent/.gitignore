@@ -1,0 +1,8 @@
+# Local model credentials and experiment state.
+.env
+.env.*
+!.env.example
+.sessions/
+.venv/
+__pycache__/
+*.py[cod]
