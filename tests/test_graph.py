@@ -2,12 +2,12 @@ import unittest
 from unittest.mock import Mock
 
 from agent.research.graph import build_loop
-from agent.ui.loop_demo import demo_events
+from agent.research.loop import make_nodes, stream_python
 
 
 class AgentLoopTest(unittest.TestCase):
     def setUp(self):
-        self.action = {"kind": "tool", "name": "demo_step", "arguments": {}}
+        self.action = {"kind": "tool", "name": "test_step", "arguments": {}}
         self.plan = Mock(return_value=self.action)
         self.execute = Mock(return_value={})
         self.observe = Mock(return_value={"summary": "继续", "goal_reached": False})
@@ -84,11 +84,23 @@ class AgentLoopTest(unittest.TestCase):
         self.assertIn("goal_reached", result["detail"])
         self.plan.assert_called_once()
 
-    def test_python_while_and_langgraph_agree_on_demo_steps(self):
+    def test_python_while_and_langgraph_agree_on_loop_steps(self):
+        def plan(state):
+            return {**self.action, "arguments": {"round": state["rounds"] + 1}}
+
+        def execute(action):
+            return action["arguments"]
+
+        def observe(_action, result):
+            return {"summary": "本轮完成", "goal_reached": result["round"] == 2}
+
+        nodes = make_nodes(plan=plan, execute=execute, observe=observe)
+        graph = build_loop(plan=plan, execute=execute, observe=observe)
         for goal, max_rounds in (("目标", 3), ("目标", 1), (" ", 3), ("目标", 0)):
             with self.subTest(goal=goal, max_rounds=max_rounds):
                 inputs = {"goal": goal, "max_rounds": max_rounds}
-                self.assertEqual(list(demo_events("python", inputs)), list(demo_events("langgraph", inputs)))
+                graph_steps = [step for updates in graph.stream(inputs, stream_mode="updates") for step in updates.items()]
+                self.assertEqual(list(stream_python(inputs, nodes)), graph_steps)
 
 
 if __name__ == "__main__":

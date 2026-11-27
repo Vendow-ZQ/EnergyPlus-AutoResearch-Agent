@@ -1,0 +1,130 @@
+"""Read native tool calls, exposed reasoning, and streamed answer text."""
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Any
+
+from openai import OpenAI
+
+from ..events import EventSink
+
+
+@dataclass
+class ToolRequest:
+    id: str = ""
+    name: str = ""
+    arguments: str = ""
+
+
+@dataclass
+class ModelTurn:
+    text: str
+    calls: list[ToolRequest]
+    continuation: list[dict[str, Any]]
+
+
+def stream_chat_completion(
+    client: OpenAI, model: str, messages: list[dict[str, Any]], emit: EventSink, *, tools: Sequence[dict[str, Any]],
+) -> ModelTurn:
+    options = {"tools": [{"type": "function", "function": schema} for schema in tools]} if tools else {}
+    text: list[str] = []
+    reasoning_content: list[str] = []
+    calls: dict[int, ToolRequest] = {}
+    finish_reason = None
+    with client.chat.completions.create(model=model, messages=messages, stream=True, **options) as stream:
+        for chunk in stream:
+            if not chunk.choices:
+                continue
+            choice = chunk.choices[0]
+            finish_reason = choice.finish_reason or finish_reason
+            delta = choice.delta
+            if delta is None:
+                continue
+            extra = delta.model_extra or {}
+            primary = extra.get("reasoning_content")
+            reasoning = primary or extra.get("reasoning") or extra.get("thinking")
+            if isinstance(reasoning, str) and reasoning:
+                emit({"kind": "reasoning", "text": reasoning})
+            if isinstance(primary, str):
+                reasoning_content.append(primary)
+            summary = extra.get("reasoning_summary")
+            if isinstance(summary, str) and summary:
+                emit({"kind": "summary", "text": summary})
+            details = extra.get("reasoning_details")
+            if isinstance(details, list):
+                for detail in details:
+                    if not isinstance(detail, dict):
+                        continue
+                    summary = detail.get("summary")
+                    if isinstance(summary, str) and summary and summary != extra.get("reasoning_summary"):
+                        emit({"kind": "summary", "text": summary})
+                    detail_text = detail.get("text")
+                    if isinstance(detail_text, str) and detail_text and detail_text != reasoning:
+                        emit({"kind": "reasoning", "text": detail_text})
+            if isinstance(delta.content, str) and delta.content:
+                text.append(delta.content)
+                emit({"kind": "answer_delta", "text": delta.content})
+            for part in delta.tool_calls or []:
+                call = calls.setdefault(part.index, ToolRequest())
+                if part.id:
+                    call.id = part.id
+                if part.function is not None:
+                    call.name += part.function.name or ""
+                    call.arguments += part.function.arguments or ""
+
+    if finish_reason in ("length", "content_filter"):
+        raise RuntimeError(f"模型响应未完成（{finish_reason}）。")
+    ordered = [calls[index] for index in sorted(calls)]
+    if finish_reason == "tool_calls" and not ordered:
+        raise RuntimeError("API 报告工具调用，但未返回调用内容。")
+    answer = "".join(text)
+    continuation: dict[str, Any] = {"role": "assistant", "content": answer or None}
+    if ordered:
+        continuation["tool_calls"] = [
+            {"id": call.id, "type": "function", "function": {"name": call.name, "arguments": call.arguments}}
+            for call in ordered
+        ]
+        if reasoning_content:
+            continuation["reasoning_content"] = "".join(reasoning_content)
+    return ModelTurn(answer, ordered, [continuation])
+
+
+def stream_responses(
+    client: OpenAI, model: str, messages: list[dict[str, Any]], emit: EventSink, *, tools: Sequence[dict[str, Any]],
+) -> ModelTurn:
+    options = {"tools": [{"type": "function", **schema} for schema in tools]} if tools else {}
+    visible_reasoning = {
+        "response.reasoning_text.delta": "reasoning",
+        "response.reasoning_summary_text.delta": "summary",
+    }
+    streamed: set[str] = set()
+    response = None
+    with client.responses.create(
+        model=model, input=messages, stream=True, store=False,
+        reasoning={"summary": "auto"}, include=["reasoning.encrypted_content"], **options,
+    ) as stream:
+        for event in stream:
+            if event.type in visible_reasoning and event.delta:
+                kind = visible_reasoning[event.type]
+                streamed.add(kind)
+                emit({"kind": kind, "text": event.delta})
+            elif event.type == "response.output_text.delta" and event.delta:
+                emit({"kind": "answer_delta", "text": event.delta})
+            elif event.type == "response.completed":
+                response = event.response
+            elif event.type in ("response.failed", "response.incomplete", "error"):
+                raise RuntimeError(f"模型响应未完成（{event.type}）。")
+    if response is None:
+        raise RuntimeError("API 未返回完整的 Responses 响应。")
+    calls = []
+    continuation = []
+    for item in response.output:
+        if item.type == "function_call":
+            calls.append(ToolRequest(item.call_id, item.name, item.arguments))
+        elif item.type == "reasoning":
+            for kind, parts in (("summary", item.summary), ("reasoning", getattr(item, "content", None))):
+                if kind not in streamed:
+                    for part in parts or []:
+                        emit({"kind": kind, "text": part.text})
+        continuation.append(item.model_dump(mode="json", exclude_none=True))
+    return ModelTurn(response.output_text, calls, continuation)

@@ -10,8 +10,11 @@ requires-python = ">=3.12"
 dynamic = ["dependencies"]
 
 [tool.setuptools]
-packages = ["agent", "agent.ui", "agent.research", "agent.energyplus", "agent.metrics"]
+packages = ["agent", "agent.ui", "agent.research", "agent.energyplus", "agent.metrics", "agent.llm", "agent.runtime", "agent.sessions", "agent.tools"]
 package-dir = { agent = "." }
+
+[tool.setuptools.package-data]
+agent = ["prompts/*.md"]
 
 [tool.setuptools.dynamic]
 dependencies = { file = ["requirements.txt"] }
