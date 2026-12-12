@@ -1,0 +1,12 @@
+{
+  "model_id": "liyuan_2_tower",
+  "revision": "liyuan_20261111_131704",
+  "compatible_revisions": ["liyuan_20261211_164209"],
+  "group": "Outdoor Balcony Slabs",
+  "slab_count": 28,
+  "represented_balcony_count": 172,
+  "baseline_depth_m": 1.2,
+  "allowed_depth_m": [1.5, 1.8],
+  "source": "models/liyuan_2_tower/inputs/g1_parameters.json",
+  "basis": "Use the registered balcony plan footprint and slab. Trial depths add 0.3 or 0.6 m outward; width, elevation and existing recess shading are fixed."
+}

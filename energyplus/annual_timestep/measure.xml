@@ -1,0 +1,40 @@
+<?xml version="1.0"?>
+<measure>
+  <schema_version>3.1</schema_version>
+  <name>annual_timestep</name>
+  <uid>add42756-07e5-42dd-9af0-33a1b6a0f176</uid>
+  <version_id>068daa8d-09b8-4d0b-85e4-b992bada1919</version_id>
+  <class_name>SetAnnualTimestep</class_name>
+  <display_name>Set annual zone timestep</display_name>
+  <description>Sets the zone timestep for full-year EnergyPlus scenarios.</description>
+  <modeler_description>Applies to annual baselines and candidates after scenario configuration.</modeler_description>
+  <arguments>
+    <argument>
+      <name>timesteps_per_hour</name>
+      <display_name>Timesteps per hour</display_name>
+      <type>Integer</type>
+      <required>true</required>
+      <model_dependent>false</model_dependent>
+    </argument>
+  </arguments>
+  <outputs />
+  <attributes>
+    <attribute>
+      <name>Measure Type</name>
+      <value>EnergyPlusMeasure</value>
+      <datatype>string</datatype>
+    </attribute>
+    <attribute>
+      <name>Measure Language</name>
+      <value>Ruby</value>
+      <datatype>string</datatype>
+    </attribute>
+  </attributes>
+  <files>
+    <file>
+      <filename>measure.rb</filename>
+      <filetype>rb</filetype>
+      <usage_type>script</usage_type>
+    </file>
+  </files>
+</measure>

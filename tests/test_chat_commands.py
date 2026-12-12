@@ -2,7 +2,7 @@ import curses
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import ANY, patch
+from unittest.mock import ANY, Mock, patch
 
 from agent.llm.config import ChatModelChoice, ModelConfig, list_chat_models
 from agent.sessions.service import send_message
@@ -84,6 +84,32 @@ class ChatCommandsTest(unittest.TestCase):
         self.assertEqual(picker.call_args.args[2], [])
         self.model.assert_not_called()
         self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_session_picker_cancels_or_deletes_only_the_selected_profile(self):
+        send_message("shared", "默认会话", self.root)
+        send_message("shared", "备用会话", self.root, profile="secondary")
+        view = ChatView({"profile": "default", "model": None}, self.root)
+        view.open_session(next(session for session in list_sessions(self.root) if session.profile == "secondary"))
+        screen = Mock()
+        screen.getmaxyx.return_value = (24, 80)
+        self.model.reset_mock()
+
+        screen.get_wch.side_effect = ["d", "\r", "\x1b"]
+        show_sessions(screen, view)
+        self.assertEqual(len(list_sessions(self.root)), 2)
+        self.assertEqual(view.session_id, "shared")
+        self.assertEqual(view.history_profile, "secondary")
+
+        screen.get_wch.side_effect = ["d", curses.KEY_DOWN, "\r", "\x1b"]
+        show_sessions(screen, view)
+        self.assertEqual([(session.session_id, session.profile) for session in list_sessions(self.root)], [
+            ("shared", "default"),
+        ])
+        self.assertNotEqual(view.session_id, "shared")
+        self.assertEqual(view.history_profile, "default")
+        self.assertEqual(view.messages, [])
+        self.assertEqual(view.status, "已删除会话")
+        self.model.assert_not_called()
 
     def test_model_picker_preserves_history_and_changes_the_next_request(self):
         send_message("thermal", "第一条", self.root)

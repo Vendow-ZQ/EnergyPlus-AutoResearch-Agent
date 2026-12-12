@@ -1,4 +1,4 @@
-"""Read legacy LangGraph chat checkpoints without changing the SQLite file."""
+"""Read and explicitly delete legacy LangGraph chat checkpoints."""
 
 import sqlite3
 from collections.abc import Iterator
@@ -38,3 +38,22 @@ def read_legacy_transcript(database: Path, session_id: str) -> Transcript:
                     messages = value
             return Transcript(session_id, messages, checkpoint.checkpoint["ts"])
     return Transcript(session_id, [], "")
+
+
+def delete_legacy_session(database: Path, session_id: str) -> None:
+    if not database.is_file():
+        return
+    with legacy_connection(database) as connection:
+        found = connection.execute(
+            "SELECT 1 FROM checkpoints WHERE thread_id = ? "
+            "UNION ALL SELECT 1 FROM writes WHERE thread_id = ? LIMIT 1",
+            (session_id, session_id),
+        ).fetchone()
+    if found is None:
+        return
+    try:
+        with closing(sqlite3.connect(database.resolve().as_uri() + "?mode=rw", uri=True)) as connection, connection:
+            connection.execute("DELETE FROM checkpoints WHERE thread_id = ?", (session_id,))
+            connection.execute("DELETE FROM writes WHERE thread_id = ?", (session_id,))
+    except sqlite3.Error as error:
+        raise OSError(f"无法删除旧会话记录：{error}") from error

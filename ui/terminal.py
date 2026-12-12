@@ -2,7 +2,11 @@
 
 import curses
 import unicodedata
+from collections.abc import Callable
 from contextlib import contextmanager
+
+
+StyledLine = tuple[tuple[str, int], ...]
 
 
 def cell_width(character: str) -> int:
@@ -31,11 +35,22 @@ def wrap_text(text: str, width: int) -> list[str]:
 
 
 def draw_line(screen, row: int, text: str, style: int = 0, column: int = 2) -> None:
+    draw_styled_line(screen, row, ((text, style),), column)
+
+
+def draw_styled_line(screen, row: int, spans: StyledLine, column: int = 2) -> None:
     height, width = screen.getmaxyx()
-    if 0 <= row < height and column < width - 1:
-        clipped = wrap_text(text, width - column - 1)[0]
+    if not 0 <= row < height:
+        return
+    for text, style in spans:
+        if column >= width - 1:
+            break
+        clipped, *overflow = wrap_text(text, width - column - 1)
         if clipped:
             screen.addstr(row, column, clipped, style)
+            column += sum(map(cell_width, clipped))
+        if overflow:
+            break
 
 
 @contextmanager
@@ -59,9 +74,13 @@ def select_item(
     *,
     active: int | None = None,
     accept_label: str = "打开",
+    on_delete: Callable[[int], bool] | None = None,
+    read_key: Callable[[], str | int] | None = None,
 ) -> int | None:
     selected = active if active is not None else 0
-    screen.timeout(-1)
+    if read_key is None:
+        screen.timeout(-1)
+        read_key = screen.get_wch
     with hidden_cursor():
         while True:
             height, width = screen.getmaxyx()
@@ -75,7 +94,8 @@ def select_item(
                 draw_line(screen, 2 + index - offset, marker + label, style)
             if items:
                 draw_line(screen, height - 3, items[selected][1], curses.A_DIM)
-                draw_line(screen, height - 2, f"↑↓ 选择   Enter {accept_label}   Esc 返回", curses.A_DIM)
+                hint = f"↑↓  Enter {accept_label}  d 删除  Esc" if on_delete else f"↑↓ 选择   Enter {accept_label}   Esc 返回"
+                draw_line(screen, height - 2, hint, curses.A_DIM)
             else:
                 for row, line in enumerate(wrap_text(empty_message, max(1, width - 3)), start=2):
                     draw_line(screen, row, line)
@@ -83,7 +103,7 @@ def select_item(
             screen.refresh()
 
             try:
-                key = screen.get_wch()
+                key = read_key()
             except curses.error:
                 continue
             if key in ("\x1b", "\x04"):
@@ -97,3 +117,10 @@ def select_item(
                     selected = max(0, selected - (page if key == curses.KEY_PPAGE else 1))
                 elif key in (curses.KEY_DOWN, curses.KEY_NPAGE):
                     selected = min(len(items) - 1, selected + (page if key == curses.KEY_NPAGE else 1))
+                elif key in ("d", "D") and on_delete is not None and on_delete(selected):
+                    items.pop(selected)
+                    if active == selected:
+                        active = None
+                    elif active is not None and active > selected:
+                        active -= 1
+                    selected = min(selected, max(0, len(items) - 1))

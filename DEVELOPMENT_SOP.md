@@ -13,9 +13,10 @@
 |---|---|
 | CLI 或 TUI | 通过 `python -m agent` 进入受影响的命令。交互或流式展示变更要在终端实际走通，核对回复和状态出现的时机 |
 | 模型配置、协议或运行循环 | 用模拟响应覆盖受影响的协议和成功、失败分支。涉及模型流或工具调用时，核对增量事件顺序、调用 ID、工具结果回传和终止条件 |
-| 会话与持久化 | 核对新会话、重开旧会话及续聊。涉及格式、锁或迁移时，用旧格式样例验证兼容性，并检查失败或中断后已完成的历史仍可读 |
-| Tool、Prompt 或 Skill | Tool 验证合法参数、非法参数和依赖失败。Prompt 或 Skill 验证实际加载的文本和触发入口 |
-| 研究、仿真与评价 | 先用明确的输入和预期输出验证，再按对应阶段做集成验收。核对输入快照、日志、原始输出与指标引用 |
+| 会话与持久化 | 核对新会话、重开旧会话及续聊。涉及格式、锁或迁移时，用旧格式样例验证兼容性，并检查失败或中断后已完成的历史仍可读。删除会话时核对取消、当前会话重置、所属配置和旧格式回退 |
+| Tool、Prompt 或 Skill | Tool 验证合法参数、非法参数和依赖失败。Prompt 或 Skill 验证实际加载的文本和触发入口。改造策略记录另验收同 ID 重试、证据对象核对和跨会话读回 |
+| 建筑模型库和读模 | 从工具注册表验证目录发现、版本歧义、越界引用及字段分页。用真实 OSM 和对应历史 IDF 核对对象计数、OSW 措施顺序和求解参数来源 |
+| 研究、仿真与评价 | 核对输入快照、日志、原始输出与指标引用。断电验收覆盖基准只算一次、两轮不同候选、上一轮评价传给下一轮假设，以及预算用尽后保存下一轮方案。检查旧运行通过统一读取入口取证，年度验收核对完整时间轴、显热潜热口径、同时峰值和占用覆盖 |
 
 ```bash
 .venv/bin/python -m unittest discover -s tests -p 'test_*.py'
@@ -23,7 +24,7 @@
 
 ## 研究阶段与交付目标
 
-通用能力通过两类实例验收。**首个闭环**用桃源屋面保温，至少完成两轮真实试验，第二轮引用第一轮证据。**复用验收**用另一份经过登记的 EnergyPlus 模型和年度能耗或冷热负荷目标，验证同一入口、循环和结果结构可以复用。桃源与荔园是论文案例，独立 EnergyPlus 模型负责检验跨项目接入。
+通用能力通过两类实例验收。**首个闭环**用桃源 B518 外窗玻璃 SHGC，至少完成两轮真实试验，第二轮引用第一轮证据。**复用验收**用另一份经过登记的 EnergyPlus 模型和年度能耗或冷热负荷目标，验证同一入口、循环和结果结构可以复用。桃源与荔园是论文案例，独立 EnergyPlus 模型负责检验跨项目接入。
 
 | 阶段 | 主要模块 | 交付目标 |
 |---|---|---|
@@ -35,7 +36,7 @@
 
 ## A. 基础 Agent
 
-当前已有终端多轮对话、历史会话、模型切换、流式推理与正文，以及时间和天气工具。研究循环的规划、执行与观察接口已有离线原型，测试覆盖观察反馈、终止条件和两种循环实现的一致性。
+当前已有终端多轮对话、历史会话、模型切换、流式推理与正文，以及时间、天气和只读建筑模型工具。研究循环的规划、执行与观察接口已有离线原型，测试覆盖观察反馈、终止条件和两种循环实现的一致性。
 
 基础 Agent 完成后，再确定如何以工具或技能接入现状分析、实验设计、模型改动、模拟实验、数据分析和实验结论。后续阶段的物理执行、评价与闭环验收作为开发参考。
 
@@ -48,6 +49,70 @@
 阶段验收要求能从一个指标结果找到对应的原始输出、实际求解输入、候选补丁、基准输入快照和情景。空补丁候选作为基准执行相同情景。对同一候选重跑一次，确认旧尝试保留。构建一个继承前轮操作的候选，核对完整补丁包含两轮的有效操作。有相同所需输出时，改变一项评价规则并从已有 SQL 重算，确认新结果单独登记。历史校准图用于诊断，改造评价采用批次登记的规则。
 
 ## C. 最小真实闭环
+
+B518 工程试点使用 `study start/status/resume` 和 [案例配置](configs/cases/taoyuan_b518_glazing.json)。验收需覆盖真实两轮对照、第二轮引用首轮指标、重启后复用在途作业、预算停止，以及缺少评价输出或模型选择失败时的状态。论文阶段沿用下方正式研究目标与评价口径。
+
+多措施验收以桃源登记版 `taoyuan_20261124_105137` 的 B518 为首例。原 Ruby 整栋构建器通过 `ROOF_INSULATION_THICKNESS_M` 设置共享屋面层。候选构建在冻结副本上为目标表面单独复制构造和材料。屋面保温 50、75、100 mm 取自模型原有的敏感性范围。外墙试验使用既有保温代理，在登记外墙保留原有层次的前提下插入新层。屋面、外墙和运行控制均为模型敏感性试验，参数依据保存在 `configs/cases/`。
+
+#### 整栋改造验收
+
+新批次每轮从同一冻结基准出发，统一给整栋施加一项措施及一组参数。模型构件清册、覆盖数和参数一起冻结，评价热区可以只选一个。候选 OSM 与提交给 EnergyPlus 的 IDF 均核对全覆盖，拒绝缺项、重复对象和超范围参数。既有局部试验沿其原契约读取。
+
+| 措施 | 全范围依据 |
+|---|---|
+| 桃源外窗 | 141 扇外部固定或可开启窗，统一 SHGC，各窗原 U 值和可见光透射率保持 |
+| 桃源屋面保温及高反射屋面 | 29 个外露屋面，分别统一保温厚度或最外层太阳吸收率 |
+| 荔园阳台遮阳 | 28 个登记的阳台遮阳面，按代表层倍率对应 172 个阳台。每个位置都依据阳台轮廓和朝向延长外缘，保留其高度和宽度 |
+| 桃源阳台遮阳 | 登记模型缺少可核对的全楼阳台轮廓及关联遮阳面，当前批次不开放 |
+
+桃源整栋验收批次 `20261210012235` 只评价 B518。首轮实际求解输入覆盖 141 扇外窗，第二轮实际求解输入覆盖 29 个外露屋面，均完成候选 OSM 和实际 IDF 回读。高反射屋面的独立构建同样通过 29 个屋面的 OSM 和转译 IDF 回读。桃源两轮记录 `.studies/20261210012235/state.json` · 高反射屋面覆盖记录 `workbench/building-scope-accept-reflective_roof/candidate.json`
+
+荔园使用登记模型的 PixelCounting。整栋验收批次 `20261210121309` 在 Mac 图形环境中完成同条件断电基准和候选。遮阳深度由 1.2 m 调至 1.8 m，候选 OSM 与实际 IDF 均回读 28 个代表阳台；R01 阳台门的受晒比例在本次断电窗内持平。荔园整栋遮阳记录 `.studies/20261210121309/state.json` · 图形环境与立面修正记录 `../models/liyuan_2_tower/FACADE_CORRECTION_20261025.md`
+
+后续桃源在 12 月 10 日基准上，以模型实际选案交替试验整栋外窗玻璃与屋面保温。轮次分别保留 OSM、实际 IDF 覆盖数、SET 指标和前轮引用。批次完成状态与预算以项目进度索引为准。 逐轮本地证据 `.studies/20261210211839/state.json` · 项目进度 `../docs/项目进度与文件索引.md#四agent-与工程验收`
+
+```bash
+.venv/bin/python -m unittest agent.tests.test_building_retrofits -v
+.venv/bin/python -m agent.tests.integration.verify_multimeasure_batch
+.venv/bin/python -m agent.tests.integration.verify_building_balconies
+```
+
+#### 复跑命令
+
+在仓库根目录执行。单措施脚本保存候选登记、候选 OSM、实跑 IDF、ERR／SQL、物理输出摘要及 HI／SET。更换候选编号可以发起新的独立试验。指定与既有记录完全相同的编号时可复核原产物。下表的局部工程试点用于验证物理机制，整栋批次按上方命令另行验收。
+
+```bash
+.venv/bin/python -m unittest discover -s tests -p 'test_*.py'
+.venv/bin/python -m agent.tests.integration.verify_multimeasure_batch
+.venv/bin/python -m agent.tests.integration.verify_taoyuan_measures window_glazing Window_F05_B518 .35 b518-registry-glazing-01
+.venv/bin/python -m agent.tests.integration.verify_taoyuan_measures roof_insulation 'Surface 814' .075 b518-registry-roof-01
+.venv/bin/python -m agent.tests.integration.verify_taoyuan_measures wall_insulation 'Surface 811' .05 b518-registry-wall-01
+.venv/bin/python -m agent.tests.integration.verify_taoyuan_measures window_shading Window_F05_B518 .6 b518-registry-shade-01
+.venv/bin/python -m agent.tests.integration.verify_taoyuan_measures reflective_roof 'Surface 814' .30 b518-registry-reflect-01
+.venv/bin/python -m agent.tests.integration.verify_taoyuan_measures natural_ventilation 'B518 Open Window Ventilation' 1 b518-registry-vent-01
+.venv/bin/python -m agent.tests.integration.verify_taoyuan_measures precooling TZ_F05_B518 22 b518-registry-pre-01
+.venv/bin/python -m agent.tests.integration.verify_taoyuan_measures recooling TZ_F05_B518 22 b518-registry-re-01
+.venv/bin/python -m agent.tests.integration.verify_taoyuan_measures roof_pv 'Surface 814' .5 b518-registry-pv-01 --baseline-id b518-retrofit-physics-pv-01
+.venv/bin/python -m agent.tests.integration.verify_pcm_mechanism --id pcm-native-mechanism-replay
+```
+
+历史局部措施验收批次 `20261209210359` 用同一冻结基准。第一轮外窗 SHGC 0.70 → 0.35，第二轮屋面保温 30 → 75 mm。第二轮规划输入包含首轮评价文件、指标变化和物理输出，当时仍有未试的外窗选项。两轮均完成实际求解输入回读和 HI 对照。固定规划器响应便于复现决策顺序。批次记录 `.studies/20261209210359/state.json` · 第二轮规划输入 `.studies/20261209210359/planner-input-2.json`
+
+桃源单措施对照使用同一天气、14 天连续预运行、2026 年 8 月 9 日 00:00–24:00 断电及 72 小时恢复。下表 HI／SET 为超限度时相对基准变化，负数表示下降。每个试验文件中可追到分项指标、原始数据和实际模拟输入。
+
+| 措施与实现 | 生效证据 | HI／SET 变化（°C·h） | 结果文件或待补条件 |
+|---|---|---:|---|
+| 外窗玻璃 `glazing.py` | 单层 SimpleGlazing 绑定、SHGC／U 值／可见光透射率、共享窗核验；本窗断电平均透射太阳辐射 421.88 → 124.43 W | −25.93／−14.49 | 玻璃证据 `workbench/b518-registry-glazing-01/experiments/outage/measure-acceptance.json` |
+| 屋面保温 `roof_insulation.py` | `Surface 814` 关联 B518，30 → 75 mm，原构造另 28 个表面未动；记录内表面传导热流 | −17.68／−9.32 | 屋面证据 `workbench/b518-registry-roof-01/experiments/outage/measure-acceptance.json` |
+| 外墙保温 `wall_insulation.py` | `Surface 811` 外抹灰下增加 50 mm 保温，核对原有各层及共享表面；内表面传导热流变化可追溯 | −5.28／−2.77 | 外墙证据 `workbench/b518-registry-wall-01/experiments/outage/measure-acceptance.json` |
+| 外遮阳 `window_shading.py` | 北向目标窗安装 0.6 m 水平板，OSM 和 IDF 核对几何与关联空间。断电期该窗受晒比例及透射太阳辐射均持平 | −1.00／−0.52 | 遮阳证据 `workbench/b518-registry-shade-01/experiments/outage/measure-acceptance.json`。该工况未观察到目标窗的遮阳收益 |
+| 高反射屋面 `reflective_roof.py` | 最外层太阳吸收率 0.45 → 0.30，断电平均屋面外表面温度 36.93 → 33.79°C | −11.90／−6.28 | 反射屋面证据 `workbench/b518-registry-reflect-01/experiments/outage/measure-acceptance.json` |
+| 辐射制冷表面 | 桃源现有屋面仅提供整体太阳吸收率与长波热吸收率 | 待验证 | 需要产品在 8–13 µm 及带外波段的发射率、太阳反射率、天空长波边界及外表面换热分项。候选方法是以外表面热平衡的附加长波通量实现经校验的光谱修正，用外表面温度、天空净长波和传导热流的时序区分反射与辐射效果 |
+| 可控自然通风 `natural_ventilation.py` | 登记模型的 B518 可开窗与 0.6 ACH 等效流量，叠加室内外温差 1°C 启闭条件，实际断电平均换气 0.242 → 0.113 ACH | +1.14／+0.19 | 通风证据 `workbench/b518-registry-vent-01/experiments/outage/measure-acceptance.json`。原有开窗日程保持，真实空气流量未经实测 |
+| PCM `phase_change_material.py` | 原生最小试验箱，两侧同用 CondFD；公开示例的温度—焓曲线令一个节点穿越 20–20.5°C 且节点半层热容量峰值由约 12,768 升至 1,116,855 J/(m²·K) | 独立试验箱 +0.02／−0.09 | 最小模型 `workbench/pcm-native-mechanism-04/acceptance.json`。使用 [EnergyPlus 温度—焓示例](https://bigladdersoftware.com/epx/docs/25-1/input-output-reference/group-surface-construction-elements.html#materialpropertyphasechange)。待取得桃源候选产品的温度—焓或熔凝曲线、导热系数、密度、厚度及适用位置，核验登记模型的局部求解配置 |
+| 屋面光伏 `roof_pv.py` | B518 屋面有效电池覆盖 50%，逆变器断电侧 AC 为 0 kWh，复电后 72 h 输出 44.93 kWh AC | 0.00／0.00 | 光伏证据 `workbench/b518-registry-pv-01/experiments/outage/measure-acceptance.json`。停电期间模型仍报告阵列端 DC 16.72 kWh，逆变器未向负荷供电。评价停电供冷还需孤岛逆变、储能或调度和实际负荷覆盖证据 |
+| 预冷 `timed_cooling.py` | 8 月 8 日 21:00–24:00 改为 22°C，时段平均显冷量从 0 升至 1.94 kW，断电期制冷为 0 | −57.85／−27.94 | 预冷证据 `workbench/b518-registry-pre-01/experiments/outage/measure-acceptance.json` |
+| 复冷 `timed_cooling.py` | 8 月 10 日 00:00–03:00 改为 22°C，对照与候选实际显冷量、功率和复冷时间持平 | 0.00／0.00 | 复冷证据 `workbench/b518-registry-re-01/experiments/outage/measure-acceptance.json` |
 
 1. **C1 / 规划与上下文。** `research/planner.py` 通过 `llm/client.py` 取得结构化行动，`research/context.py` 组合 `prompts/research.md`、实验契约和本轮证据，按需加载已批准的 Skill。记录模型配置、提示版本、实际使用的 Skill 版本及给 LLM 的证据范围。
 2. **C2 / 实验入口。** `research/application.py` 连接实验图与真实服务，`research/store.py` 保存最小候选、作业、结果和额度记录。CLI 与 TUI 共用模型选择、启动和状态入口。
@@ -63,6 +128,8 @@
 | `tests/integration/` | 从正常入口重跑两轮，查询状态、复核预算、校验文件及结果引用 | 从配置和账本能重放已登记行动，证据能独立复查，状态与实际产物相符 |
 
 ## E. 验证跨模型、跨目标复用
+
+桃源已用深圳典型气象年运行 8,760 h，并比较同一基准及候选的占用过热。正式试验还须核对年度输入、阈值依据和能耗与负荷的输出覆盖。 全年试算账本 `.studies/20261209233617/state.json`
 
 1. **E1 / 年度指标。** 布置具有全年输入和完整输出的测试情景。用 `metrics/annual.py` 核对全年能耗、累计供热与供冷负荷、峰值负荷的对象、单位、周期及聚合方式。
 2. **E2 / 独立模型。** 用 `energyplus/native.py` 登记一份模型和随附资源，跑匹配的 IDF／epJSON 与天气，读出年度指标。在一项获准参数上实现原生模型改造及回读检查。验收更换模型与任务配置后，沿同一应用入口和循环完成候选、运行、比较及报告。

@@ -4,3 +4,6 @@ openai==3.59.0
 httpx==0.28.1
 pydantic==2.14.3
 python-dotenv==1.2.4
+rich==14.1.0
+numpy>=1.26
+pythermalcomfort==4.8.1

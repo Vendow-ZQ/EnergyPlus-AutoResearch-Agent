@@ -1,0 +1,17 @@
+{
+  "model_id": "taoyuan_11a_b_l0",
+  "revision": "taoyuan_20261124_105137",
+  "scenario": "桃源 B518 已登记 OSW 的天气和运行期",
+  "zone": "TZ_F05_B518",
+  "window": "Window_F05_B518",
+  "threshold_c": 28.0,
+  "metric": "degree_hours_above_threshold_c_h",
+  "max_rounds": 2,
+  "timeout_seconds": 600,
+  "first_variant": "shgc-035",
+  "variants": [
+    {"id": "shgc-025", "shgc": 0.25},
+    {"id": "shgc-035", "shgc": 0.35},
+    {"id": "shgc-045", "shgc": 0.45}
+  ]
+}

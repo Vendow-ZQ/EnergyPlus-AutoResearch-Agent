@@ -1,0 +1,11 @@
+{
+  "model_id": "taoyuan_11a_b_l0",
+  "revision": "taoyuan_20261124_105137",
+  "window": "Window_F05_B518",
+  "zone": "TZ_F05_B518",
+  "source": "models/taoyuan_11a_b_l0/inputs/l1_parameters.json",
+  "overhang_depths_m": [0.4, 0.6, 0.8],
+  "minimum_temperature_differences_c": [0.0, 1.0, 2.0],
+  "ventilation": "B518 Open Window Ventilation",
+  "window_schedule": "B518 Window Open AC Off"
+}

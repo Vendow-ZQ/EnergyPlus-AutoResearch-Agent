@@ -9,7 +9,7 @@ from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.graph import END, START, StateGraph
 
 from agent.sessions.service import send_message
-from agent.sessions.store import list_sessions, load_history, migrate_legacy_history, transcript_path
+from agent.sessions.store import delete_session, list_sessions, load_history, migrate_legacy_history, transcript_path
 
 
 class LegacyChatState(TypedDict):
@@ -61,6 +61,29 @@ class ChatTranscriptTest(unittest.TestCase):
         )
         self.assertEqual(len(load_history("historical", self.root)), 4)
         self.assertEqual(self.legacy_database.read_bytes(), original_database)
+
+    def test_deleted_session_does_not_fall_back_to_legacy_history(self):
+        history = [{"role": "user", "content": "旧消息"}, {"role": "assistant", "content": "旧回复"}]
+        graph = StateGraph(LegacyChatState)
+        graph.add_node("respond", lambda _: {"messages": history})
+        graph.add_edge(START, "respond")
+        graph.add_edge("respond", END)
+        with SqliteSaver.from_conn_string(str(self.legacy_database)) as saver:
+            chat = graph.compile(checkpointer=saver)
+            for session_id in ("copied", "legacy-only", "keep"):
+                chat.invoke({}, {"configurable": {"thread_id": session_id}})
+
+        send_message("copied", "续聊", self.root)
+        self.assertTrue(transcript_path(self.root, "copied").is_file())
+        self.assertEqual(load_history("legacy-only", self.root), history)
+        delete_session("copied", self.root)
+        delete_session("legacy-only", self.root)
+
+        self.assertFalse(transcript_path(self.root, "copied").exists())
+        self.assertEqual(load_history("copied", self.root), [])
+        self.assertEqual(load_history("legacy-only", self.root), [])
+        self.assertEqual(load_history("keep", self.root), history)
+        self.assertEqual([session.session_id for session in list_sessions(self.root)], ["keep"])
 
     def test_failed_request_does_not_save_a_turn(self):
         send_message("active", "首轮", self.root)

@@ -32,6 +32,10 @@ class ModelConfig:
     api_key: str = field(repr=False)
     model: str
     api_format: ApiFormat
+    profile: str = DEFAULT_PROFILE
+    stream_idle_timeout_seconds: int = 300
+    request_max_retries: int = 2
+    stream_max_retries: int = 3
 
 
 def normalize_profile(profile: str) -> str:
@@ -69,6 +73,7 @@ def list_chat_models() -> list[ChatModelChoice]:
 
 def load_config(profile: str = DEFAULT_PROFILE, *, model: str | None = None) -> ModelConfig:
     """Read the selected credentials, giving explicit options and environment variables priority."""
+    profile = normalize_profile(profile)
     prefix = profile_prefix(profile)
     env_names = {name: prefix + name.removeprefix("LLM_") for name in CONFIG_KEYS}
     values = dotenv_values(ENV_FILE, interpolate=False)
@@ -85,4 +90,20 @@ def load_config(profile: str = DEFAULT_PROFILE, *, model: str | None = None) -> 
     base_url = config["LLM_BASE_URL"].strip().rstrip("/")
     if not base_url.startswith(("https://", "http://")):
         raise ValueError(f"配置 {profile!r} 的 API 地址需要以 https:// 或 http:// 开头。")
-    return ModelConfig(base_url, config["LLM_API_KEY"], config["LLM_MODEL"], api_format)
+
+    def integer_setting(suffix: str, default: int, minimum: int, maximum: int) -> int:
+        key = prefix + suffix
+        try:
+            value = int(os.environ.get(key, values.get(key) or str(default)))
+            if minimum <= value <= maximum:
+                return value
+        except ValueError:
+            pass
+        raise ValueError(f"{key} 须为 {minimum} 至 {maximum} 的整数。")
+
+    return ModelConfig(
+        base_url, config["LLM_API_KEY"], config["LLM_MODEL"], api_format, profile=profile,
+        stream_idle_timeout_seconds=integer_setting("STREAM_IDLE_TIMEOUT_SECONDS", 300, 1, 1800),
+        request_max_retries=integer_setting("REQUEST_MAX_RETRIES", 2, 0, 10),
+        stream_max_retries=integer_setting("STREAM_MAX_RETRIES", 3, 0, 10),
+    )

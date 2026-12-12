@@ -7,7 +7,15 @@
 __pycache__/
 *.py[cod]
 
-# Local Python build metadata.
+# Local EnergyPlus model inputs and solver archives.
+/models/*
+!/models/README.md
+/workbench/
+/.studies/
+
+# Python builds and machine-specific OpenStudio installations.
 *.egg-info/
 build/
 dist/
+.tools/
+.DS_Store

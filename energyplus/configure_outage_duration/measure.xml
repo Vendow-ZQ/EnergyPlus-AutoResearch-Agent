@@ -1,0 +1,30 @@
+<?xml version="1.0"?>
+<measure>
+  <schema_version>3.1</schema_version>
+  <name>configure_outage_duration</name>
+  <uid>2aba696f-48f4-4946-a71b-ab9aa737db95</uid>
+  <version_id>2e681fd8-efda-4c14-8fd1-dbaac2e30045</version_id>
+  <class_name>ConfigureOutageDuration</class_name>
+  <display_name>Configure Multi-day Power Outage</display_name>
+  <description>Extends the registered outage controls to a multi-day event.</description>
+  <modeler_description>Uses the registered outage adapter with a longer schedule.</modeler_description>
+  <arguments>
+    <argument>
+      <name>config_json</name>
+      <display_name>config_json</display_name>
+      <type>String</type>
+      <required>true</required>
+      <model_dependent>false</model_dependent>
+    </argument>
+  </arguments>
+  <outputs/>
+  <provenances/>
+  <tags><tag>Whole Building.Whole Building</tag></tags>
+  <attributes>
+    <attribute><name>Measure Type</name><value>EnergyPlusMeasure</value><datatype>string</datatype></attribute>
+    <attribute><name>Measure Language</name><value>Ruby</value><datatype>string</datatype></attribute>
+  </attributes>
+  <files>
+    <file><filename>measure.rb</filename><filetype>rb</filetype><usage_type>script</usage_type></file>
+  </files>
+</measure>

@@ -1,0 +1,11 @@
+{
+  "model_id": "taoyuan_11a_b_l0",
+  "revision": "taoyuan_20261124_105137",
+  "compatible_revisions": ["taoyuan_20261210_121331"],
+  "construction": "L1 Flat Concrete Roof Proxy",
+  "material": "Roof Insulation Best-Practice Proxy",
+  "baseline_thickness_m": 0.03,
+  "allowed_thickness_m": [0.05, 0.075, 0.1],
+  "parameter_source": "models/taoyuan_11a_b_l0/inputs/l1_parameters.json",
+  "basis": "Simulation sensitivity options inside the existing 0.03–0.10 m proxy range. The as-built thickness has not been measured."
+}

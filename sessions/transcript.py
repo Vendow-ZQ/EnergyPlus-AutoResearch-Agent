@@ -1,4 +1,4 @@
-"""Read and append complete chat turns in a per-session JSONL file."""
+"""Read and append chat turns and experiment notifications in per-session JSONL."""
 
 import json
 import os
@@ -16,6 +16,7 @@ class Transcript:
     updated_at: str
     valid_bytes: int = 0
     activity: dict[int, list[AgentEvent]] = field(default_factory=dict)
+    notifications: dict[str, int] = field(default_factory=dict)
 
 
 def read_transcript(path: Path) -> Transcript:
@@ -34,6 +35,19 @@ def read_transcript(path: Path) -> Transcript:
                 if not line.endswith(b"\n"):
                     break
                 record = json.loads(line)
+                timestamp = record["timestamp"]
+                if timestamp is not None and not isinstance(timestamp, str):
+                    raise ValueError("Invalid chat timestamp.")
+                if record["type"] == "notification":
+                    notification_id, content = record["id"], record["content"]
+                    if not isinstance(notification_id, str) or not isinstance(content, str):
+                        raise ValueError("Invalid chat notification.")
+                    if notification_id not in transcript.notifications:
+                        transcript.notifications[notification_id] = len(transcript.messages)
+                        transcript.messages.append({"role": "assistant", "content": content})
+                    transcript.updated_at = timestamp or transcript.updated_at
+                    transcript.valid_bytes += len(line)
+                    continue
                 messages = record["messages"]
                 if (
                     record["type"] != "turn"
@@ -41,12 +55,9 @@ def read_transcript(path: Path) -> Transcript:
                     or any(not isinstance(message["content"], str) for message in messages)
                 ):
                     raise ValueError("Invalid chat turn.")
-                timestamp = record["timestamp"]
-                if timestamp is not None and not isinstance(timestamp, str):
-                    raise ValueError("Invalid chat timestamp.")
                 activity = record.get("activity", [])
                 if not isinstance(activity, list) or any(
-                    event["kind"] not in ("reasoning", "summary", "plan", "execute", "observe")
+                    event["kind"] not in ("reasoning", "summary", "plan", "execute", "observe", "model_retry")
                     or not isinstance(event["text"], str)
                     for event in activity
                 ):
@@ -74,6 +85,10 @@ def turn_line(
     return json_line(record)
 
 
+def notification_line(notification_id: str, content: str, timestamp: str | None) -> bytes:
+    return json_line({"type": "notification", "id": notification_id, "content": content, "timestamp": timestamp})
+
+
 def write_transcript(path: Path, transcript: Transcript, *, new_turn: bytes = b"") -> None:
     """Publish a new transcript atomically, optionally importing older turns."""
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -81,10 +96,18 @@ def write_transcript(path: Path, transcript: Transcript, *, new_turn: bytes = b"
         temporary = Path(file.name)
         try:
             file.write(json_line({"type": "session", "version": 1, "session_id": transcript.session_id}))
-            for index in range(0, len(transcript.messages), 2):
-                turn = transcript.messages[index : index + 2]
-                timestamp = transcript.updated_at if index + 2 == len(transcript.messages) else None
-                file.write(turn_line(turn, timestamp, transcript.activity.get(index + 1)))
+            notifications = {index: key for key, index in transcript.notifications.items()}
+            index = 0
+            while index < len(transcript.messages):
+                if index in notifications:
+                    timestamp = transcript.updated_at if index + 1 == len(transcript.messages) else None
+                    file.write(notification_line(notifications[index], transcript.messages[index]["content"], timestamp))
+                    index += 1
+                else:
+                    turn = transcript.messages[index : index + 2]
+                    timestamp = transcript.updated_at if index + 2 == len(transcript.messages) else None
+                    file.write(turn_line(turn, timestamp, transcript.activity.get(index + 1)))
+                    index += 2
             file.write(new_turn)
             file.flush()
             os.fsync(file.fileno())

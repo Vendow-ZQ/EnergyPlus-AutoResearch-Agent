@@ -2,7 +2,7 @@
 
 ## 1. 系统边界
 
-系统目标是支持多种 **EnergyPlus 模型与研究任务**。通用核心管理模型登记、实验契约、规划、改模、仿真、评价和逐轮记录。模型适配器提供特定输入格式和对象的操作能力，任务配置指定研究问题、情景和指标。论文实例使用桃源与荔园模型，评价热韧性、全年能耗与冷热负荷。首个研究闭环计划以桃源屋面保温验收，跨案例研究通过加载另一份模型登记和任务配置进入同一循环。已实现的模块见第 2 节。
+系统目标是支持多种 **EnergyPlus 模型与研究任务**。通用核心管理模型登记、实验契约、规划、改模、仿真、评价和逐轮记录。模型适配器提供特定输入格式和对象的操作能力，任务配置指定研究问题、情景和指标。论文实例使用桃源与荔园模型，评价热韧性、全年能耗与冷热负荷。首个闭环试点使用桃源 B518。Web 研究批次以结构化候选运行已登记的多类措施，验收记录见开发 SOP。已实现的模块见第 2 节。
 
 首版运行于一台机器，每批次一个 Agent、最多一个未结算作业。研究者可以直接选择建筑模型，也可以让 Agent 根据任务比较已登记模型的覆盖范围和缺项。研究者确认实际采用的基准和契约后启动批次。
 
@@ -21,13 +21,17 @@
 | 模块 | 当前职责 |
 |---|---|
 | `ui/` | 解析命令，处理 TUI 输入，展示正文、推理、工具事件和会话列表 |
-| `sessions/` | `service.py` 组织续聊，`store.py` 管理会话路径、加锁和写入。`transcript.py` 处理 JSONL，`legacy.py` 只读旧 SQLite 检查点 |
+| `sessions/` | `service.py` 组织续聊，`store.py` 管理会话路径、锁、保存和删除。`transcript.py` 处理 JSONL，`legacy.py` 读取和删除旧 SQLite 检查点 |
 | `runtime/` | `chat.py` 加载 `prompts/chat.md`，推进模型请求和工具调用，发布进度事件 |
 | `llm/` | `config.py` 读取 API 配置，`client.py` 选择接口及处理错误，`stream.py` 解析不同接口的增量事件 |
 | `tools/` | 每个工具定义自己的参数与实现，`registry.py` 完成统一注册、参数检查和分派 |
-| `research/` | 用同一组节点验证 Python 和 LangGraph 两种实验循环实现 |
+| `workspace.py`、`energyplus/` | 解析工具工作区路径、协调候选写入，读取登记模型、复制候选并执行独立的 OpenStudio 转译和仿真 |
+| `research/` | 编排基准准备、下一轮假设、候选执行和作业恢复。后台评价等待两个仿真，然后调用指标及比较服务 |
+| `metrics/` | 读 SQL、按确定的口径计算指标、保存指标及比较结果 |
 
 TUI 调用会话服务。会话服务协调本地存储和运行模块，运行模块调用模型客户端并分派工具。`ask` 直接复用模型客户端。模型客户端接收调用方提供的工具声明，负责两个协议各自的请求格式、工具结果关联字段及响应解析。`events.py` 是模型接入、运行、会话和界面共用的事件定义。[OpenAI 两种 API 的协议差异](https://developers.openai.com/api/docs/guides/migrate-to-responses#5-update-function-definitions-and-outputs)
+
+聊天运行循环在模型返回正文时自然结束。工具阶段时间用尽或连续两轮只有重复的本地读模结果或既有工具错误时，运行模块保留完整的调用与结果配对，另发一次禁止调用工具的总结请求。运行模块在新请求和工具执行开始前检查工具阶段的截止时间。实验循环的预算由 `research/` 维护。[Codex 循环](https://openai.com/index/unrolling-the-codex-agent-loop/) · [Anthropic 的 Agent 实践](https://www.anthropic.com/research/building-effective-agents)
 
 模型接入和执行循环的分工参考 Pi，会话存储的职责参考 Codex Thread Store。项目用短小的小写包名描述模块职责。[Pi 的包结构](https://github.com/earendil-works/pi#packages) · [Codex 会话存储](https://github.com/openai/codex/blob/main/codex-rs/thread-store/README.md) · [PEP 8 命名约定](https://peps.python.org/pep-0008/#package-and-module-names)
 
@@ -37,12 +41,15 @@ TUI 调用会话服务。会话服务协调本地存储和运行模块，运行�
 
 | 模块 | 允许的依赖与职责 |
 |---|---|
-| `ui/` | 通过 `sessions/` 发送消息和读取会话，通过 `llm/config.py` 读取模型选项。`ask` 直接调用 `llm/client.py`。界面根据共用事件展示结果，存储、工具执行和协议解析由各自的模块负责 |
-| `sessions/` | `service.py` 调用 `runtime/` 和 `store.py`。`store.py` 管理会话位置和锁，调用 `transcript.py` 读写 JSONL，并用 `legacy.py` 读取旧格式。会话分组复用 `llm/config.py` 的配置名校验 |
+| `ui/` | 通过 `sessions/` 发送消息、读取和删除会话，通过 `llm/config.py` 读取模型选项。`ask` 直接调用 `llm/client.py`。界面根据共用事件展示结果，存储、工具执行和协议解析由各自的模块负责 |
+| `sessions/` | `service.py` 调用 `runtime/` 和 `store.py`。`store.py` 管理会话位置和锁，调用 `transcript.py` 读写 JSONL，并用 `legacy.py` 读取和删除旧格式记录。会话分组复用 `llm/config.py` 的配置名校验 |
 | `runtime/` | 调用 `llm/` 与 `tools/`，决定每次请求可用的工具，执行调用并把结果交回模型。运行事件经回调交给上层 |
 | `llm/` | 依赖共用事件类型及本包配置，接收调用方传入的消息和工具声明。协议差异和工具结果消息格式都在本包处理 |
 | `tools/` | `registry.py` 注册并分派已声明的工具。领域工具经明确接口调用领域服务，物理约束和指标计算归各自领域模块 |
 | `research/` | 实验目标、轮次、预算、证据和作业状态归研究层。研究层可调用模型客户端、工具或领域服务，终端只消费研究入口和事件 |
+| `energyplus/measures.py` 与各措施模块 | 注册措施的适用性、参数、建模、回读及物理输出。共用外墙和屋面构造操作放在 `envelope.py`，日程回读放在 `schedule_readback.py` |
+| `energyplus/run_results.py` | 把单次 OpenStudio、快速 A/B 和场景仿真归一为同一种运行记录，提供参数证据、工况、输出路径及身份。现有结果原位兼容 |
+| `metrics/` | 通过运行记录读取完成的求解产物。计算、指标存档和策略比较拆为各自模块；在证据缺失时报告对应指标的限制 |
 | `events.py` | 共用事件定义和追加规则。上层用事件传递进度、推理、正文增量和工具结果，事件模块不导入业务包 |
 
 ### 命名与资源归属
@@ -55,7 +62,8 @@ TUI 调用会话服务。会话服务协调本地存储和运行模块，运行�
 ### 接口与数据兼容
 
 - CLI 命令、模型配置键、工具 ID、事件字段和持久化格式都是调用方依赖的接口。重命名内部文件时同步更新引用。确需改接口时，在同一改动中说明影响并验证调用方。涉及持久化格式变更时，提供兼容读取或迁移，并验证旧数据和新数据。
-- 会话以 UTF-8 JSONL 保存。首行写格式版本与会话 ID，其后每行写一个已完成对话轮及可回看的活动记录。正文增量和等待状态用于实时展示，完成后提交一条完整回复。`sessions/store.py` 负责在持有会话锁时保存，`legacy.py` 保持只读兼容旧 SQLite。
+- 会话以 UTF-8 JSONL 保存。首行写格式版本与会话 ID，其后记录已完成的对话轮及活动，并可附加独立的实验终态通知。实验在后台启动前登记会话关联。后台实验写入最终结果后，通过本机命名管道唤醒 TUI。TUI 读取磁盘结果，并在会话锁下按实验 ID 写入一次通知。再次启动时查找待补发结果。删除会话时同步移除实验跟踪记录和所属配置下的旧 SQLite 记录。
+- 改造提案按模型 ID、版本和方案 ID 保存为独立 JSON。记录包含输入指纹和待验证状态，可以跨会话读取。同一 ID 重试返回已有记录，内容变更使用新 ID。候选构建与实验结果各自保存。
 - 报告模型或工具失败时保留真实失败状态。研究产物按第 7 节绑定输入版本、作业尝试和评价证据，变更后的结果另行登记。
 
 ### 研究能力的计划落点
@@ -104,7 +112,15 @@ TUI 调用会话服务。会话服务协调本地存储和运行模块，运行�
 
 | 能力 | 入口示意 | 实现落点 |
 |---|---|---|
-| 登记、选择与预检模型 | `register_model`、`list_models`、`inspect_model`、`check_study`。登记由研究者入口触发，Agent 可查询已授权目录 | `research/application.py`、`energyplus/catalog.py`、`contracts.py` |
+| 只读选择与检查模型 | 已实现 `list_models`、`inspect_model`、`query_model_objects`。从 Agent 自己的模型库识别版本，检查源输入和归档求解输入的设置，并按需读取对象及字段 | `tools/`、`energyplus/catalog.py`、`energyplus/inspection.py`、格式读取器 |
+| 改造策略记录 | `record_retrofit_plan` 保存 Agent 提出的措施及证据，可按模型版本列出和读取 | `tools/record_retrofit_plan.py`、`energyplus/retrofit_plans.py` |
+| 改造实验模型 | `build_experiment_model` 把选中的方案措施落实到候选副本，回读字段及可用求解输入，校验后发布候选编号 | `energyplus/experiment_models.py`、`energyplus/measures.py`、各措施模块、`file_editing.py` |
+| 断电和正常供电仿真 | `run_experiment_simulation` 使用冻结输入，调用现有后台运行器，按断电、事件正常供电或全年条件审计结果 | `energyplus/scenario_runs.py`、`energyplus/scenario_worker.py` |
+| 实验证据读取 | `read_experiment_evidence` 从多种运行来源读取状态、输出目录、指标和评价 | `energyplus/run_results.py`、`tools/read_experiment_evidence.py` |
+| 指标与策略评价 | 计算与比较可分别执行。延后评价由研究层等候两组运行并串接两步，通过既有 Hook 送达 | `metrics/experiment_results.py`、`metrics/retrofit_evaluation.py`、`research/evaluation_jobs.py` |
+| 交互式候选和单次运行 | 已实现 `create_model_candidate`、`read_file`、`edit_file`、`run_terminal` 和 `run_openstudio`。为候选和运行保留独立路径和输入 | `workspace.py`、`tools/`、`energyplus/candidates.py`、`energyplus/simulation.py` |
+| 交互式基线对照 | 已实现 `run_energyplus_experiment`，将登记基线和候选固定为两份输入，复用单次运行器，核对控制条件并按同一时间轴比较可用的分区温度指标 | `energyplus/experiment.py`、`energyplus/experiment_worker.py`、`metrics/zone_temperature.py` |
+| 正式登记与实验预检 | `register_model`、`check_study` 留给研究者入口，绑定固定快照、输入指纹和实验契约 | `research/application.py`、`energyplus/catalog.py`、`contracts.py` |
 | 查询可改措施 | `list_allowed_actions` 返回契约内的对象、单位、参数范围与前置条件 | `tools/` 提供入口，`energyplus/model_ops.py` 提供对象和操作约束 |
 | 执行实验 | `submit_experiment(patch)` 在当前契约下经过准入并返回 `job_id` | `tools/` 提供接口，领域服务校验并登记作业，`energyplus/` 构建、回读和仿真，`metrics/` 评价 |
 | 查询与控制作业 | `get_job`、`cancel_job` 由程序或研究者入口调用。状态与结果随事件刷新 | `research/application.py`、`energyplus/simulation.py`、`research/store.py` |
@@ -112,20 +128,62 @@ TUI 调用会话服务。会话服务协调本地存储和运行模块，运行�
 
 上表是首版接口提案。单次提交可覆盖多个契约情景，各次实际仿真单独计数。建模、仿真、读数据、算指标保留为可独立测试和复算的内部函数。规划属于决策层，可以持续修订方案和下一步行动。指标计算与候选对比返回带证据的数值，LLM 负责引用并解释取舍。
 
+交互式文件工具使用行列游标和内容 SHA-256 传递证据。批量编辑在候选锁内基于同一原文校验后原子写入。后台 OpenStudio 在候选输入复制完成后由独立进程执行，`candidate_id` 与 `run_id` 关联状态和日志。单次运行进程拥有独立时限，查询结果由运行目录持久化。 [Pi 文件读取与编辑](https://github.com/earendil-works/pi/tree/main/packages/coding-agent/src/core/tools) · [Codex 长命令接口](https://github.com/openai/codex/blob/main/codex-rs/core/src/tools/handlers/shell_spec.rs)
+
 | 资源 | 路径与职责 |
 |---|---|
 | **Tool** | `tools/` 负责名称、参数结构、输入检查和分派。物理规则与计算留在领域服务、`energyplus/` 和 `metrics/` |
-| **System Prompt** | `prompts/chat.md` 和拟定的 `prompts/research.md` 分别定义聊天与研究角色。研究契约、可用工具和本轮证据由 `research/context.py` 装配，随批次记录模板版本和实际输入引用 |
+| **System Prompt** | `prompts/chat.md` 定义 TUI 的 EnergyPlus AutoResearch 角色、研究循环和工具可用时的执行规则。计划中的批次规划器使用 `prompts/research.md`，由 `research/context.py` 装配研究契约、可用工具和本轮证据，随批次记录模板版本和实际输入引用 |
 | **Skill** | `skills/<skill_id>/SKILL.md` 放可复用的做法，例如屋面改造诊断或韧性结果解读。逐步接入显式加载，记录使用的版本。工具权限以应用和契约为准 |
 | **案例配置与资料** | `configs/cases/` 放可提交的任务模板和模型版本引用。可选的工作区 `knowledge/` 放有出处的研究材料。批次固定配置会写入 `contract.json` |
 
 增加 Tool 时同时提供参数声明、执行处理和注册入口，执行结果包含状态、数据及产物引用。Skill 可在自身目录附带参考资料和脚本，程序须实现加载与调用后才能使用。经 Skill 触发的执行也经过相同工具检查。MCP 需要时作为工具传输适配接入，Plugin 需要时包装相关工具和资源，二者按实际接入需求开发。
 
+### 改造措施如何进入研究循环
+
+Web 批次通过 `energyplus/measures.py` 和 `research/retrofit_options.py` 生成适用候选，按候选 ID 与已冻结参数调用 `build_experiment_model`。历史单窗批次沿用原 SHGC 配置。聊天工具也可保存有模型证据的策略，并用 `source_edit` 对可核验字段试改和回读。新增措施使用一致的标识连接契约、规划器、构建器与界面。
+
+| 层 | 放置位置 | 提供给 Agent 的信息或能力 |
+|---|---|---|
+| System Prompt | `prompts/` | 根据建筑、目标及情景审视相关机制，给出可检验假设，说明可执行性与证据缺口 |
+| Skill | `skills/<skill_id>/SKILL.md` | 记录诊断、试验设计和验证步骤。例如检查外遮阳朝向和目标窗、构造绑定及求解输入 |
+| 知识库 | 实验工作区 `knowledge/` | 每项措施的物理机制、适用条件、参数来源、所需模型数据、预期取舍和参考文献 |
+| 模型能力与实验契约 | `energyplus/`、`configs/cases/`、冻结后的 `contract.json` | 模型能力提供适用对象与操作。正式批次冻结允许的措施、目标、参数范围、指标、不可改项与预算 |
+| Tool | `tools/` 调用 `energyplus/` 的操作实现 | 统一构建入口接收带类型的改造操作。每类操作各自定义参数、约束、编辑和回读，保留现有仿真、指标及评价工具 |
+
+规划前按模型和契约生成可执行候选，并向模型提供相关的措施知识、适用对象和历史结果。规划输出包含措施 ID、目标、具体参数、依据、预计影响及验收条件。只具备概念依据的方案标记为待接入或缺少输入。候选构建核对允许操作、实际变化及相关引用，随后在固定情景下执行和对照。评价记录保留所用措施定义与实现版本。
+
+屋面与外墙保温可共用构造层操作。外遮阳使用独立的几何与窗关联操作，高反射屋面使用表面材料属性操作。可控通风、预冷和复冷需要各自的控制条件与时段。PCM、辐射制冷表面、光伏及备用供能需要相应的物理输入与验证方案。光伏用于断电供电时须纳入供能与调度，明确设备及所覆盖的负荷。应急降温房还需定义房间可达性、使用人数、供冷保障及人员暴露评价范围。
+
+只读模型库固定在 `models/<model_id>/<revision>/`。目录清单和工作流引用须落在对应的版本目录内。`inspection.py` 负责来源标注、依赖检查和分页。`openstudio.py` 通过 SDK 读取 OSM，`native.py` 读取 epJSON 并使用 EnergyPlus 的仅转换模式读取 IDF。OSW 步骤按声明顺序返回，`solver` 读取明确登记的历史输入。工具结果附版本、文件和读取阶段，字段注明显式值、默认值或未设置。[模型放置规范](models/README.md)
+
 以屋面试验为例，动作选择指定屋面对象和以米表示的目标厚度。领域映射使用既有屋面参数，通过 OSM 回读核对实际厚度、材料与构造绑定，并检查共享构造影响。测试样例的数值只代表工程测试输入，实际允许范围来自契约。参数试验入口是原项目的 `scripts/modeling/run_model_experiment.py`。
 
 **通用模型接入**先走两个验收层次。第一层完成登记、检查、运行和读取已支持的指标。第二层为具体对象登记可编辑操作、约束和回读检查，再启用自动改模。现有论文案例保留参数 JSON、Ruby 和完整 OpenStudio OSW。另一条适配路径用本机 EnergyPlus CLI 跑兼容的原生 IDF／epJSON，再对获准对象实现改造动作。所需天气和外部资源从清单解析，软件版本及兼容性在预检中明确。只具备运行能力的模型可执行既有基准或研究者提供的候选，自动改模需完成第二层验收。[EnergyPlus 输入和命令行说明](https://energyplus.readthedocs.io/en/latest/essentials/essentials.html)
 
+### Web 断电批次的多措施接口
+
+新的 Web 断电批次采用整栋改造契约。一次实验对一类措施使用一组参数，应用到登记模型中全部符合该措施要求的构件或阳台。评价热区决定输出及评分范围。组合候选保存完整成员清单、统一参数及覆盖数；选案请求展示范围摘要，入场核验和构建回读使用完整清单。缺少完整几何或构造依据的措施留在局部工程验收或历史批次内。历史契约继续按原编号和原口径显示。
+
+
+| 数据或行为 | 实现 |
+|---|---|
+| 批次创建 | `outage_study.create_batch` 从登记模型冻结天气、基准副本、热区、场景和指标，调用注册表枚举已确认的目标。一个候选包含稳定 ID、措施类型、目标及物理证据、基准值、允许值和单位。候选列表本身定义本批次参数范围。只有适用场景的候选进入清单 |
+| 规划及执行 | 规划器收到冻结选项、基准和前轮结果，只返回候选 ID、可检验的假设和理由。程序查契约、查已试记录，把同一候选写入方案与构建请求。复跑引用旧候选，生成独立的新轮次和产物 |
+| 构建和登记 | `build_experiment_model` 对照已存方案和源指纹，复制冻结输入，调用措施的 `prepare`、`apply`、`verify`，转译并回读 OSM 和 IDF 后发布候选。公共目录、转译、并发写入和追溯逻辑归构建服务 |
+| 仿真及证据 | 基准与候选运行同一断电适配器、固定场景和同一组物理输出请求。独立的诊断 Measure 只添加输出变量。提交求解后按实际 IDF 再次回读，随后从匹配的 SQL 计算物理摘要和 HI／SET。轮次账本保留原始 IDF／SQL、输入核验、指标及评价的引用 |
+| 入口与兼容 | Web 的类型化候选由程序直接传给构建服务。交互聊天工具仍暴露其已授权的玻璃、屋面保温及有证据的精确编辑参数。旧 SHGC 契约、旧参数和已登记的候选编号仍走兼容入口 |
+| 新增措施 | 在独立模块提供候选发现、修改、回读和说明函数。按需要声明实际输出及观察窗口，添加注册项、版本限定的参数依据和验收夹具。建筑模型和仿真流程由共用服务执行 |
+
+PCM 的 CondFD 温度—焓验证目前使用原生最小试验箱。桃源产品参数与适用构造完成核验后，才会注册到桃源 Web 批次。高反射屋面使用材料太阳吸收率。光谱选择性辐射制冷需要单独的数据、外表面热平衡方法及验证。
+
 ## 6. Agent Loop、等待与恢复
+
+两轮 CLI 试点由 `study start/status/resume` 进入 `research/application.py`。`contracts.py` 校验固定的案例设置和允许的 SHGC 选项，`planner.py` 根据首轮数值选择其余候选。`research/store.py` 将冻结基线和账本保存在 `.studies/<study_id>/`。驱动持有批次锁，提交前先保存候选及实验 ID，随后复用已有 EnergyPlus 后台作业。恢复时读取作业状态，完成后才收取指标和规划下一轮。现有 Python 与 LangGraph 节点原型用于更通用的研究循环设计。
+
+Web 批次由 `research/outage_study.py` 编排。批次依次准备基准、选案、构建、仿真、计算指标与评价，按需为同一候选运行独立年度情景。仿真完成与轮次评价分别入账，评价未结束时仍可查看已保存的指标。续跑、停止与复跑使用批次状态和锁，界面以事件流展示进度。工程验收的覆盖范围见[开发 SOP](DEVELOPMENT_SOP.md)。
+
+以下为通用循环的职责及验收要求。
 
 1. **观察与决策。** 启动或恢复时核对契约、预算和未结算作业。读取有效历史，生成当前观察，调用一次决策器。格式错误按剩余额度返回纠正信息。
 2. **准入与提交。** 服务校验对象、值域、组合、冻结项和额度。受理时按稳定请求键登记作业及预留额度，同键同参取原作业，同键异参拒绝。就绪记录可由工作进程认领。
@@ -137,7 +195,7 @@ TUI 调用会话服务。会话服务协调本地存储和运行模块，运行�
 ## 7. 指标、证据和版本
 
 - **改模权限。** 模型只输出已定义动作。Pydantic 校验格式，领域服务校验授权及实际变更。工作进程读取固定输入，写入本次运行目录。基准、天气、契约和评价代码受运行环境保护。
-- **短期指标。** 先接桃源断电场景及已核验的 HI／SET、超限、恢复指标。同一情景下比较基准与候选的改造效果，同一设计下比较正常供电与断电的影响。完整 OSW 保留所需的 OpenStudio Measures。复用原项目 `Experiment/Baseline/` 中的 `run_round1.py` 和 `analyze_round1.py`。
+- **短期指标。** 桃源与荔园的已登记短期情景支持断电仿真及 HI／SET 指标计算。同一情景下比较基准与候选的改造效果，同一设计下比较正常供电与断电的影响。完整 OSW 保留所需的 OpenStudio Measures。复用原项目 `Experiment/Baseline/` 中的 `run_round1.py` 和 `analyze_round1.py`。
 - **长期指标。** 同一候选挂接独立的全年情景。检查天气、日程及输出覆盖。按配置分别报告全年分项或总能耗、累计供热和供冷负荷、峰值供热和供冷负荷。指标登记能耗计量边界、负荷对象、累积量或功率、单位和聚合。有效性以实际输入和输出为准。
 - **可比性。** 基准和候选采用相同情景及指标定义，差值统一为候选值减基准值。相对变化在基准非零且数值可比时计算。缺失、未越界、未恢复和无法评价分别表达。跨情景与多指标的权衡按契约解释。
 - **额度和证据。** 每次实际仿真尝试计入批次额度，模型调用、墙钟和改造成本另按契约记录。反馈消融时仍在后台执行同样的评价，由上下文和工具入口控制模型看到的证据范围。正式研究采用经验证的基准及冻结规则，具体口径以原项目的 `docs/研究总纲.md` 为准。
@@ -157,10 +215,10 @@ TUI 调用会话服务。会话服务协调本地存储和运行模块，运行�
 
 基准清单记录模型入口、所需文件、版本、相对路径与 SHA-256。OpenStudio 路线登记 OSM、完整 OSW 和依赖，原生 EnergyPlus 路线登记 IDF 或 epJSON 和依赖。导入时可以先登记现有模型路径，正式运行前固定完整输入快照，包括参数 JSON、Measures、天气及外部日程等依赖。快照可复制到工作区，也可引用已有的受保护归档，账本登记实际保存位置。哈希用于发现变化，快照或归档用于恢复输入。场景本身的 EPW、时段和控制版本同时固定在批次契约中。作业在独立目录使用这些输入，并登记构建与求解环境版本。
 
-方案继承时，轮次记录保留 LLM 的原始请求，`candidate.json` 保留父候选引用，`patch.json` 保存解析后相对固定基准的完整操作集。例如第二轮沿用第一轮保温并增加遮阳，完整补丁同时包含保温和遮阳。构建从基准重放完整操作集，`actual_diff.json` 记录回读后的实际变化及约束检查。基准使用空补丁候选在同一情景下运行，比较结果明确引用基准与候选各自的评价 ID。
+现行整栋批次每轮从冻结基准构建，使用契约中的单项候选。轮次记录保存前轮证据引用、选案、候选目录、改模核验、仿真、指标与评价。组合措施和方案继承属于后续设计。
 
-`rounds/<round_id>/` 保存实际发送给模型的消息、工具声明、模型配置、调用与返回、原始行动及关联 ID，并记录 Prompt 和所用 Skill 的版本。访问凭证只由运行环境提供。`ledger.sqlite3` 记录状态与关联，文件保存输入和证据，检查点用于恢复控制流。账本通过核验后再将产物标记为可评价或完成，已完成产物按新 ID 派生后续版本。
+Web 批次在 `.studies/<study_id>/` 保存 `contract.json`、`state.json`、`events.jsonl` 和基准快照，引用 `workbench/` 中的候选与仿真证据。账本单独记录仿真、指标和模型评价状态。访问凭证由运行环境提供。
 
 OSM 是 OpenStudio 模型，OSW 描述一次 OpenStudio 工作流，最终提交给 EnergyPlus 的 IDF 或 epJSON 是求解输入。原生 IDF 如果是导入的基准就随基准登记，OpenStudio 转译的 `in.idf` 随对应仿真尝试保留。账本的证据链为 `模型版本 → 批次 → 候选及补丁 → 作业及尝试 → 评价及报告`。正式批次通过这条链定位实际输入和原始输出。
 
-当前已有文本会话、模型连接、参数试验和断电计算链。工程交付与验收顺序见[开发 SOP](DEVELOPMENT_SOP.md)。
+工程交付与验收顺序见[开发 SOP](DEVELOPMENT_SOP.md)，实际批次及最新状态见项目进度与文件索引 `../docs/项目进度与文件索引.md`。

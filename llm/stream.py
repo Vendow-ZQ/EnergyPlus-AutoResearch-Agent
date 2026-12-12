@@ -1,6 +1,6 @@
 """Read native tool calls, exposed reasoning, and streamed answer text."""
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -23,22 +23,32 @@ class ModelTurn:
     continuation: list[dict[str, Any]]
 
 
+class StreamInterrupted(RuntimeError):
+    """The provider closed a response without a terminal event."""
+
+
 def stream_chat_completion(
     client: OpenAI, model: str, messages: list[dict[str, Any]], emit: EventSink, *, tools: Sequence[dict[str, Any]],
+    tools_enabled: bool = True, on_open: Callable[[], None],
 ) -> ModelTurn:
-    options = {"tools": [{"type": "function", "function": schema} for schema in tools]} if tools else {}
+    options: dict[str, Any] = {"tools": [{"type": "function", "function": schema} for schema in tools]} if tools else {}
+    if not tools_enabled:
+        options["tool_choice"] = "none"
     text: list[str] = []
     reasoning_content: list[str] = []
     calls: dict[int, ToolRequest] = {}
     finish_reason = None
     with client.chat.completions.create(model=model, messages=messages, stream=True, **options) as stream:
+        on_open()
         for chunk in stream:
             if not chunk.choices:
                 continue
             choice = chunk.choices[0]
-            finish_reason = choice.finish_reason or finish_reason
+            finish_reason = choice.finish_reason
             delta = choice.delta
             if delta is None:
+                if finish_reason:
+                    break
                 continue
             extra = delta.model_extra or {}
             primary = extra.get("reasoning_content")
@@ -71,7 +81,11 @@ def stream_chat_completion(
                 if part.function is not None:
                     call.name += part.function.name or ""
                     call.arguments += part.function.arguments or ""
+            if finish_reason:
+                break
 
+    if not finish_reason:
+        raise StreamInterrupted("模型流在完成前断开。")
     if finish_reason in ("length", "content_filter"):
         raise RuntimeError(f"模型响应未完成（{finish_reason}）。")
     ordered = [calls[index] for index in sorted(calls)]
@@ -91,8 +105,11 @@ def stream_chat_completion(
 
 def stream_responses(
     client: OpenAI, model: str, messages: list[dict[str, Any]], emit: EventSink, *, tools: Sequence[dict[str, Any]],
+    tools_enabled: bool = True, on_open: Callable[[], None],
 ) -> ModelTurn:
-    options = {"tools": [{"type": "function", **schema} for schema in tools]} if tools else {}
+    options: dict[str, Any] = {"tools": [{"type": "function", **schema} for schema in tools]} if tools else {}
+    if not tools_enabled:
+        options["tool_choice"] = "none"
     visible_reasoning = {
         "response.reasoning_text.delta": "reasoning",
         "response.reasoning_summary_text.delta": "summary",
@@ -103,6 +120,7 @@ def stream_responses(
         model=model, input=messages, stream=True, store=False,
         reasoning={"summary": "auto"}, include=["reasoning.encrypted_content"], **options,
     ) as stream:
+        on_open()
         for event in stream:
             if event.type in visible_reasoning and event.delta:
                 kind = visible_reasoning[event.type]
@@ -112,10 +130,11 @@ def stream_responses(
                 emit({"kind": "answer_delta", "text": event.delta})
             elif event.type == "response.completed":
                 response = event.response
+                break
             elif event.type in ("response.failed", "response.incomplete", "error"):
                 raise RuntimeError(f"模型响应未完成（{event.type}）。")
     if response is None:
-        raise RuntimeError("API 未返回完整的 Responses 响应。")
+        raise StreamInterrupted("模型流在完成前断开。")
     calls = []
     continuation = []
     for item in response.output:

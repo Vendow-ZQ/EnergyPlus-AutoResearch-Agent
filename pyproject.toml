@@ -14,7 +14,9 @@ packages = ["agent", "agent.ui", "agent.research", "agent.energyplus", "agent.me
 package-dir = { agent = "." }
 
 [tool.setuptools.package-data]
-agent = ["prompts/*.md"]
+agent = ["prompts/*.md", "configs/cases/*.json", "models/README.md"]
+"agent.energyplus" = ["*.rb", "annual_timestep/*", "diagnostic_measure/*", "configure_outage/*", "configure_outage_duration/*"]
+"agent.ui" = ["web_static/*"]
 
 [tool.setuptools.dynamic]
 dependencies = { file = ["requirements.txt"] }

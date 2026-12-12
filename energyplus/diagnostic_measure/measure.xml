@@ -1,0 +1,46 @@
+<?xml version="1.0"?>
+<measure>
+  <schema_version>3.1</schema_version>
+  <name>diagnostic_measure</name>
+  <uid>afac0a3d-5a84-43da-8eb9-fe993e643199</uid>
+  <version_id>316310e8-a64d-4549-9294-4e0343ab4d5b</version_id>
+  <version_modified>2026-11-24T07:48:01Z</version_modified>
+  <xml_checksum>05C7B2CC</xml_checksum>
+  <class_name>RecordRetrofitOutputs</class_name>
+  <display_name>Record retrofit outputs</display_name>
+  <description>Record identical target-specific physics outputs for both sides of a comparison.</description>
+  <modeler_description>Adds output requests after the outage adapter.</modeler_description>
+  <arguments>
+    <argument>
+      <name>config_json</name>
+      <display_name>config_json</display_name>
+      <type>String</type>
+      <required>true</required>
+      <model_dependent>false</model_dependent>
+    </argument>
+  </arguments>
+  <outputs />
+  <provenances />
+  <tags>
+    <tag>Whole Building.Whole Building</tag>
+  </tags>
+  <attributes>
+    <attribute>
+      <name>Measure Type</name>
+      <value>EnergyPlusMeasure</value>
+      <datatype>string</datatype>
+    </attribute>
+    <attribute>
+      <name>Measure Language</name>
+      <value>Ruby</value>
+      <datatype>string</datatype>
+    </attribute>
+  </attributes>
+  <files>
+    <file>
+      <filename>measure.rb</filename>
+      <filetype>rb</filetype>
+      <usage_type>script</usage_type>
+    </file>
+  </files>
+</measure>

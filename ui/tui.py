@@ -1,24 +1,34 @@
 """Terminal interface for persisted chats."""
 
 import curses
+import os
 import sys
+from collections.abc import Callable
 from concurrent.futures import Future
+from functools import lru_cache
 from pathlib import Path
 from queue import Empty, SimpleQueue
+from select import select
 from threading import Thread
 from typing import Literal
 from uuid import uuid4
 
 from ..events import AgentEvent, append_event
+from ..experiment_hooks import experiment_listener
 from ..llm.config import ChatModelChoice, DEFAULT_PROFILE, ModelOptions, list_chat_models, load_config, normalize_profile
+from ..sessions.experiment_watches import deliver_experiment_notifications, restore_session_experiments
 from ..sessions.service import send_message
-from ..sessions.store import SESSION_ROOT, SessionSummary, list_sessions, load_session
-from .terminal import cell_width, draw_line, select_item, wrap_text
+from ..sessions.store import (
+    SESSION_ROOT, SessionSummary, delete_session, list_sessions, load_session, profile_directory, transcript_path,
+)
+from ..sessions.transcript import Transcript
+from .markdown import render_markdown
+from .terminal import StyledLine, cell_width, draw_line, draw_styled_line, select_item, wrap_text
 
 
 CHAT_COMMANDS = {
     "/new": "开启新对话",
-    "/sessions": "选择历史会话",
+    "/sessions": "打开或删除历史会话",
     "/model": "切换模型，可直接输入 /model <模型ID>",
     "/help": "查看命令",
 }
@@ -29,7 +39,10 @@ ACTIVITY_LABELS = {
     "plan": "Plan · 计划",
     "execute": "Execute · 执行",
     "observe": "Observe · 观察",
+    "model_retry": "模型重连",
 }
+render_reply = lru_cache(maxsize=128)(render_markdown)
+render_preview = lru_cache(maxsize=1)(render_markdown)
 
 
 class ChatView:
@@ -40,6 +53,8 @@ class ChatView:
         self.session_root = session_root
         self.messages: list[dict[str, str]] = []
         self.activity: dict[int, list[AgentEvent]] = {}
+        self.notification_rows: set[int] = set()
+        self.history_bytes = 0
         self.active_events: list[AgentEvent] = []
         self.active_reply: list[str] = []
         self.events: SimpleQueue[AgentEvent] = SimpleQueue()
@@ -55,9 +70,42 @@ class ChatView:
         except (OSError, ValueError) as error:
             self.status = str(error)
 
+    def show_transcript(self, transcript: Transcript) -> None:
+        self.messages = transcript.messages
+        self.activity = transcript.activity
+        self.notification_rows = set(transcript.notifications.values())
+        self.history_bytes = transcript.valid_bytes
+
+    def refresh_experiments(self) -> bool:
+        changed = deliver_experiment_notifications(self.session_root)
+        if self.pending is not None:
+            return False
+        current = (self.history_profile, self.session_id)
+        path = transcript_path(profile_directory(self.session_root, self.history_profile), self.session_id)
+        try:
+            different = path.stat().st_size != self.history_bytes
+        except OSError:
+            different = False
+        if current in changed or different:
+            previous = len(self.notification_rows)
+            try:
+                self.show_transcript(load_session(self.session_id, self.session_root, profile=self.history_profile))
+            except (OSError, ValueError) as error:
+                self.status = f"历史刷新失败：{error}"
+            else:
+                if current in changed or len(self.notification_rows) > previous:
+                    self.status = "实验结果已保存到本会话"
+                    self.scroll = 0
+            return True
+        if changed:
+            self.status = "后台实验结果已保存到原会话，可用 /sessions 查看"
+            return True
+        return False
+
     def open_session(self, session: SessionSummary) -> None:
         try:
             transcript = load_session(session.session_id, self.session_root, profile=session.profile)
+            restore_session_experiments(session.session_id, self.session_root, profile=session.profile)
         except (OSError, ValueError) as error:
             self.status = f"读取历史失败：{error}"
             return
@@ -66,11 +114,11 @@ class ChatView:
             return
         self.session_id = session.session_id
         self.history_profile = session.profile
-        self.messages = transcript.messages
-        self.activity = transcript.activity
+        self.show_transcript(transcript)
         self.clear_turn_preview()
         self.scroll = 0
         self.status = "已打开会话"
+        self.refresh_experiments()
 
     def switch_model(self, choice: ChatModelChoice) -> None:
         try:
@@ -90,6 +138,15 @@ class ChatView:
         self.active_events = []
         self.active_reply.clear()
 
+    def reset_session(self) -> None:
+        self.session_id = uuid4().hex
+        self.messages = []
+        self.activity = {}
+        self.notification_rows.clear()
+        self.history_bytes = 0
+        self.clear_turn_preview()
+        self.scroll = 0
+
     def run_command(self, command: str, argument: str) -> ChatAction | None:
         self.clear_composer()
         if command == "/model" and argument:
@@ -103,11 +160,7 @@ class ChatView:
         elif command == "/model":
             return "model"
         elif command == "/new":
-            self.session_id = uuid4().hex
-            self.messages = []
-            self.activity = {}
-            self.clear_turn_preview()
-            self.scroll = 0
+            self.reset_session()
             self.status = "已开启新对话"
         return None
 
@@ -154,8 +207,10 @@ class ChatView:
                 self.active_reply.append(event["text"])
                 self.status = "正在生成回答…"
             else:
-                if event["kind"] == "plan":
+                if event["kind"] in ("plan", "model_retry"):
                     self.active_reply.clear()
+                if event["kind"] == "model_retry":
+                    self.status = event["text"]
                 append_event(self.active_events, event)
         if completed is None:
             return
@@ -174,9 +229,7 @@ class ChatView:
         self.scroll = 0
         self.status = "已保存"
         try:
-            transcript = load_session(self.session_id, self.session_root, profile=self.history_profile)
-            self.messages = transcript.messages
-            self.activity = transcript.activity
+            self.show_transcript(load_session(self.session_id, self.session_root, profile=self.history_profile))
         except (OSError, ValueError):
             self.status = "回复已保存，历史刷新失败。"
 
@@ -233,13 +286,17 @@ class ChatView:
         if self.pending is None:
             draw_line(screen, 2, "/sessions 历史   /model 模型   /help 命令", curses.A_DIM)
 
-        rows: list[tuple[str, int]] = []
+        content_width = width - 3
+        rows: list[StyledLine] = []
+
+        def add_text(text: str, style: int = 0) -> None:
+            rows.extend(((line, style),) for line in wrap_text(text, content_width))
 
         def add_activity(events: list[AgentEvent]) -> None:
             for event in events:
-                rows.append((ACTIVITY_LABELS[event["kind"]], curses.A_DIM))
-                rows.extend((line, 0) for line in wrap_text(event["text"], width - 3))
-                rows.append(("", 0))
+                add_text(ACTIVITY_LABELS[event["kind"]], curses.A_DIM)
+                add_text(event["text"])
+                rows.append(())
 
         messages = self.messages
         if self.pending is not None:
@@ -248,23 +305,29 @@ class ChatView:
             add_activity(self.activity.get(index, []))
             is_user = message["role"] == "user"
             label = "你" if is_user else "Agent"
+            if index in self.notification_rows:
+                label = "Agent（实验结果）"
             if self.pending is not None and index == len(messages) - 1:
                 label = "你（发送中）"
-            rows.append((label, user_style if is_user else agent_style))
-            rows.extend((line, 0) for line in wrap_text(message["content"], width - 3))
-            rows.append(("", 0))
+            if is_user:
+                add_text(label, user_style)
+                add_text(message["content"])
+            else:
+                add_text(label, agent_style)
+                rows.extend(render_reply(message["content"], content_width))
+            rows.append(())
         add_activity(self.active_events)
         if self.active_reply:
             label = "Agent（生成中）" if self.pending is not None else "Agent（未完成）"
-            rows.append((label, agent_style))
-            rows.extend((line, 0) for line in wrap_text("".join(self.active_reply), width - 3))
-            rows.append(("", 0))
+            add_text(label, agent_style)
+            rows.extend(render_preview("".join(self.active_reply), content_width))
+            rows.append(())
 
         page = height - 10
         self.scroll = min(self.scroll, max(0, len(rows) - page))
         end = len(rows) - self.scroll
-        for row, (text, style) in enumerate(rows[max(0, end - page) : end], start=3):
-            draw_line(screen, row, text, style)
+        for row, line in enumerate(rows[max(0, end - page) : end], start=3):
+            draw_styled_line(screen, row, line)
         if not rows:
             draw_line(screen, 3, "输入一条消息开始对话。", curses.A_DIM)
 
@@ -293,7 +356,7 @@ class ChatView:
         screen.refresh()
 
 
-def show_sessions(screen, view: ChatView) -> None:
+def show_sessions(screen, view: ChatView, read_key: Callable[[], str | int] | None = None) -> None:
     try:
         sessions = list_sessions(view.session_root)
     except (OSError, ValueError) as error:
@@ -305,12 +368,37 @@ def show_sessions(screen, view: ChatView) -> None:
          if (session.session_id, session.profile) == (view.session_id, view.history_profile)),
         None,
     )
-    selected = select_item(screen, "历史会话", items, "发送消息并收到回复后，会话会出现在此处。", active=active)
+
+    def remove(index: int) -> bool:
+        session = sessions[index]
+        detail = items[index][1]
+        confirmed = select_item(
+            screen, f"删除会话「{session.title}」？",
+            [("取消", detail), ("永久删除", detail)], "", accept_label="确认", read_key=read_key,
+        )
+        if confirmed != 1:
+            return False
+        delete_session(session.session_id, view.session_root, profile=session.profile)
+        sessions.pop(index)
+        if (session.session_id, session.profile) == (view.session_id, view.history_profile):
+            view.reset_session()
+            view.history_profile = view.options["profile"]
+        view.status = "已删除会话"
+        return True
+
+    try:
+        selected = select_item(
+            screen, "历史会话", items, "发送消息并收到回复后，会话会出现在此处。", active=active, on_delete=remove,
+            read_key=read_key,
+        )
+    except (OSError, ValueError) as error:
+        view.status = f"删除会话失败：{error}"
+        return
     if selected is not None:
         view.open_session(sessions[selected])
 
 
-def show_models(screen, view: ChatView) -> None:
+def show_models(screen, view: ChatView, read_key: Callable[[], str | int] | None = None) -> None:
     try:
         models = list_chat_models()
     except OSError as error:
@@ -323,6 +411,7 @@ def show_models(screen, view: ChatView) -> None:
     active = models.index(current) if current in models else None
     selected = select_item(
         screen, "切换模型", items, "没有可用的本地模型配置。", active=active, accept_label="切换",
+        read_key=read_key,
     )
     if selected is not None:
         view.switch_model(models[selected])
@@ -344,23 +433,56 @@ def show_chat(screen, options: ModelOptions, session_root: Path) -> None:
     curses.raw()
     curses.nonl()
     try:
-        while True:
-            view.receive()
-            view.draw(screen, user_style, agent_style)
-            screen.timeout(100 if view.pending is not None else -1)
-            try:
-                key = screen.get_wch()
-            except curses.error:
-                continue
-            if key == "\x04" or (key == "\x1b" and not view.help_open):
-                return
-            if key == "\x03":
-                raise KeyboardInterrupt
-            action = view.handle_key(key, max(1, screen.getmaxyx()[0] - 10))
-            if action == "sessions":
-                show_sessions(screen, view)
-            elif action == "model":
-                show_models(screen, view)
+        with experiment_listener(session_root) as listener:
+            view.refresh_experiments()
+            screen.timeout(0)
+            stdin = sys.stdin.fileno()
+            redraw = True
+
+            def read_key(timeout: float) -> str | int | None:
+                nonlocal redraw
+                try:
+                    key = screen.get_wch()
+                except curses.error:
+                    key = None
+                ready, _, _ = select((stdin, listener), (), (), timeout if key is None else 0)
+                if listener in ready:
+                    os.read(listener, 4096)
+                    redraw = view.refresh_experiments() or redraw
+                if key is not None or stdin not in ready:
+                    return key
+                try:
+                    return screen.get_wch()
+                except curses.error:
+                    return None
+
+            def menu_key() -> str | int:
+                while (key := read_key(1)) is None:
+                    pass
+                return key
+
+            while True:
+                was_pending = view.pending is not None
+                view.receive()
+                if was_pending and view.pending is None:
+                    redraw = view.refresh_experiments() or redraw
+                if redraw or was_pending:
+                    view.draw(screen, user_style, agent_style)
+                redraw = False
+                # The timeout lets curses handle resizes and in-flight model output.
+                key = read_key(0.1 if view.pending is not None else 1)
+                if key is None:
+                    continue
+                redraw = True
+                if key == "\x04" or (key == "\x1b" and not view.help_open):
+                    return
+                if key == "\x03":
+                    raise KeyboardInterrupt
+                action = view.handle_key(key, max(1, screen.getmaxyx()[0] - 10))
+                if action == "sessions":
+                    show_sessions(screen, view, menu_key)
+                elif action == "model":
+                    show_models(screen, view, menu_key)
     finally:
         curses.nl()
         curses.noraw()
@@ -380,7 +502,7 @@ def run_tui(
         curses.wrapper(show_chat, options, session_root)
     except KeyboardInterrupt:
         return 130
-    except (ValueError, curses.error) as error:
+    except (OSError, ValueError, curses.error) as error:
         print(f"无法打开聊天界面：{error}", file=sys.stderr)
         return 2
     return 0

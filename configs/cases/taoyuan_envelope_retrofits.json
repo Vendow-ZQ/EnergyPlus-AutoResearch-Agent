@@ -1,0 +1,24 @@
+{
+  "model_id": "taoyuan_11a_b_l0",
+  "revision": "taoyuan_20261124_105137",
+  "source": "models/taoyuan_11a_b_l0/inputs/l1_parameters.json",
+  "wall_insulation": {
+    "surface": "Surface 811",
+    "construction": "L1 Rendered Masonry Exterior Wall",
+    "layers": ["Exterior Render 20mm", "Effective Masonry Infill 200mm Proxy", "Interior Plaster 15mm"],
+    "material": "Roof Insulation Best-Practice Proxy",
+    "conductivity_w_mk": 0.04,
+    "density_kg_m3": 35,
+    "specific_heat_j_kgk": 1400,
+    "allowed_thickness_m": [0.03, 0.05, 0.075],
+    "basis": "Unmeasured ETICS sensitivity case: add the existing 0.04 W/(m K) insulation proxy under exterior render; does not characterize an installed wall assembly."
+  },
+  "reflective_roof": {
+    "surface": "Surface 814",
+    "construction": "L1 Flat Concrete Roof Proxy",
+    "material": "Roof Render Independent Solar Absorptance",
+    "baseline_absorptance": 0.45,
+    "allowed_absorptance": [0.30, 0.35],
+    "basis": "Roof solar absorptance sensitivity points within the model's 0.30–0.75 range; leave thermal emissivity and conductivity unchanged."
+  }
+}

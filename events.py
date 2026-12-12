@@ -1,15 +1,18 @@
 """Events shared by model streaming, Agent execution, and chat consumers."""
 
 from collections.abc import Callable
+from contextvars import ContextVar
+from pathlib import Path
 from typing import Literal, TypedDict
 
 
 class AgentEvent(TypedDict):
-    kind: Literal["status", "reasoning", "summary", "answer_delta", "plan", "execute", "observe"]
+    kind: Literal["status", "reasoning", "summary", "answer_delta", "plan", "execute", "observe", "model_retry"]
     text: str
 
 
 EventSink = Callable[[AgentEvent], None]
+EXPERIMENT_SUBMITTED: ContextVar[Callable[[str, str], Path] | None] = ContextVar("experiment_submitted", default=None)
 REASONING_EVENTS = ("reasoning", "summary")
 
 

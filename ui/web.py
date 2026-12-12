@@ -1,0 +1,341 @@
+"""Local browser interface to the Agent's persisted research batches."""
+
+import json
+import re
+from shutil import rmtree
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from threading import Thread
+from time import monotonic, sleep
+from urllib.parse import parse_qs, urlsplit
+
+from ..energyplus.catalog import ModelError, get_model, read_json, read_revision, valid_id
+from ..energyplus.inspection import input_path, workflow_info
+from ..energyplus.run_results import read_evidence_record
+from ..energyplus.scenario_runs import ACTIVE, run_scenario
+from ..llm.config import list_chat_models
+from ..metrics.retrofit_evaluation import annual_deltas
+from ..research.activity import activity_after
+from ..research.application import active_glazing_job, study_status
+from ..research.outage_catalog import ANNUAL_GROUPS, METRICS, annual_inventory, inventory, selectable_zones
+from ..research.outage_curve import batch_outage_curve
+from ..research.outage_study import (FINAL, configure_planner, create_batch, drive_batch, extend_batch,
+                                    remaining_strategies, replay_round, stop_batch)
+from ..research.store import require_visible_study, study_path
+from ..research.study_scores import annual_rows, baseline_analysis
+from ..workspace import candidate_lock
+
+
+STATIC = Path(__file__).with_name("web_static")
+ROUTE = re.compile(r"/api/batches/([A-Za-z0-9][A-Za-z0-9_.-]{0,127})(?:/(stop|resume|extend|replay|prepare|planner|activity|delete|outage-curve))?")
+ASSETS = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
+          "/select.js": ("select.js", "text/javascript"),
+          "/outage_chart.js": ("outage_chart.js", "text/javascript"),
+          "/style.css": ("style.css", "text/css"),
+          "/markdown-it-15.0.3.mjs": ("markdown-it-15.0.3.mjs", "text/javascript")}
+
+
+def batches(*, include_deleted=False) -> list[dict]:
+    items = []
+    for path in study_path("inventory").parent.glob("*/state.json"):
+        if path.parent.name.startswith(".") or path.parent.is_symlink():
+            continue
+        deleted = (path.parent / ".deleted").is_file()
+        if deleted and not include_deleted:
+            continue
+        try:
+            data = read_json(path)
+            items.append({"id": data["study_id"], "title": data.get("title", data["study_id"]),
+                          "kind": data.get("kind", "glazing"), "status": data["status"],
+                          "created_at": data.get("created_at", ""), "deleted": deleted})
+        except (ValueError, KeyError, OSError):
+            continue
+    return sorted(items, key=lambda row: (row["created_at"], row["id"]), reverse=True)
+
+
+def batch_files(folder: Path, contract: dict) -> dict:
+    baseline = contract["baseline"]
+    files = {"model": contract.get("model_file") or baseline.get("entry"),
+             "weather": contract.get("weather", {}).get("name")}
+    if contract.get("model_file") and files["weather"]:
+        return files
+    model_id, revision = baseline.get("model_id"), baseline.get("revision")
+    if not valid_id(model_id) or not valid_id(revision):
+        return files
+    try:
+        model = read_revision(folder / "baseline" / model_id / revision)
+        if not contract.get("model_file"):
+            files["model"] = input_path(model, "source")[0].relative_to(model.folder).as_posix()
+        if files["weather"] is None and model.entry.suffix.lower() == ".osw":
+            _, dependencies = workflow_info(model)
+            files["weather"] = next((item["path"] for item in dependencies
+                                     if item["kind"] == "weather" and item["status"] == "present"), None)
+    except (ModelError, OSError, KeyError):
+        pass
+    return files
+
+
+def outage_job(state: dict) -> dict | None:
+    step = state["rounds"][-1] if state["rounds"] else state.get("baseline", {})
+    active = state.get("active_run") or (step.get("run") if step.get("phase") != "completed" else None)
+    if active:
+        try:
+            job = run_scenario({"action": "status", **active})
+            return {key: job[key] for key in ("status", "phase", "result", "error") if key in job}
+        except (ModelError, OSError):
+            pass
+    return None
+
+
+def delete_batch(study_id: str) -> None:
+    folder = study_path(study_id)
+    root = folder.parent
+    if not root.is_dir():
+        raise FileNotFoundError("找不到该批次。")
+    # Remove the batch address before deleting its files. A failed cleanup can be retried.
+    pending = root / f".purging-{study_id}"
+    with candidate_lock(root):
+        if pending.is_symlink():
+            raise ModelError("删除目录不能使用符号链接。")
+        if pending.exists():
+            rmtree(pending)
+            return
+        if not (folder / "state.json").is_file():
+            raise FileNotFoundError("找不到该批次。")
+        with candidate_lock(folder, blocking=False):
+            state = read_json(folder / "state.json")
+            rounds = state["rounds"]
+            job = (outage_job(state) if state.get("kind") == "outage" else
+                   active_glazing_job(rounds[-1]) if rounds else None)
+            if job and job["status"] in ACTIVE:
+                raise BlockingIOError("请等待实验结束或停止运行后再删除。")
+            folder.rename(pending)
+            rmtree(pending)
+
+
+def saved_metrics(step: dict) -> dict:
+    if location := step.get("metrics_record"):
+        try:
+            return read_evidence_record(location, "metrics")["metrics"]
+        except (ModelError, OSError, ValueError, KeyError):
+            pass
+    return {}
+
+
+def initial_report(state: dict, contract: dict) -> dict:
+    case = contract["case"]
+    baseline = state.get("baseline", {})
+    report = {"analysis": baseline.get("analysis") or
+              baseline_analysis(baseline, case.get("resilience_index"), case.get("primary_metric"))}
+    if baseline and not case.get("zones"):
+        report["outage_zones"] = saved_metrics(baseline).get("zones", {})
+    annual = case.get("annual")
+    if annual and (metrics := saved_metrics(state.get("annual_baseline", {}))):
+        report["annual"] = annual_rows({"metrics": annual_deltas(metrics, metrics)}, metrics, annual["groups"],
+                                       [zone.upper() for zone in annual.get("bedroom_zones", [])], baseline_only=True)
+    return report
+
+
+def batch_view(study_id: str) -> dict:
+    folder = study_path(study_id)
+    require_visible_study(folder)
+    state = read_json(folder / "state.json")
+    contract = read_json(folder / "contract.json")
+    live = None
+    driver_active = False
+    if state.get("kind") != "outage":
+        state = study_status(study_id)
+        live = state.get("active_experiment")
+    elif state["status"] not in FINAL:
+        try:
+            with candidate_lock(folder, blocking=False):
+                pass
+        except BlockingIOError:
+            driver_active = True
+        live = outage_job(state)
+        if (folder / ".stop").is_file():
+            state["status"] = "stopping"
+    return {"state": state, "contract": contract, "live": live, "files": batch_files(folder, contract),
+            "initial_report": initial_report(state, contract),
+            "driver_active": driver_active, "remaining_strategies": remaining_strategies(contract, state)
+            if state.get("kind") == "outage" else 0}
+
+
+def start_driver(study_id: str, *, prepare_only=False) -> None:
+    Thread(target=drive_batch, args=(study_id,), kwargs={"prepare_only": prepare_only},
+           name=f"research-{study_id}", daemon=True).start()
+
+
+class WorkbenchHandler(BaseHTTPRequestHandler):
+    def respond(self, status: int, body: bytes, mime: str) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", f"{mime}; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Security-Policy", "default-src 'self'; object-src 'none'; frame-ancestors 'none'")
+        self.end_headers()
+        try:
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def reply(self, status: int, payload) -> None:
+        self.respond(status, json.dumps(payload, ensure_ascii=False, allow_nan=False).encode(), "application/json")
+
+    def allowed_host(self) -> bool:
+        port = self.server.server_port
+        return self.headers.get("Host") in {f"localhost:{port}", f"127.0.0.1:{port}"}
+
+    def stream_activity(self, folder: Path) -> None:
+        require_visible_study(folder)
+        cursor = self.headers.get("Last-Event-ID", "")
+        offset = int(cursor) if re.fullmatch(r"[0-9]{1,18}", cursor) else 0
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        self.connection.settimeout(10)
+        try:
+            self.wfile.write(b"retry: 1500\n\n")
+            keepalive = monotonic() + 8
+            while (folder / "state.json").is_file() and not (folder / ".deleted").is_file():
+                initial = offset
+                for offset, record in activity_after(folder, offset):
+                    self.wfile.write(f"id: {offset}\nevent: activity\ndata: ".encode() + record + b"\n\n")
+                if offset != initial:
+                    keepalive = monotonic() + 8
+                    continue
+                if monotonic() >= keepalive:
+                    self.wfile.write(b": keepalive\n\n")
+                    keepalive = monotonic() + 8
+                sleep(0.15)
+        except OSError:
+            return
+
+    def do_GET(self) -> None:
+        if not self.allowed_host():
+            return self.reply(403, {"error": "请通过本机地址访问。"})
+        url = urlsplit(self.path)
+        try:
+            if url.path in ASSETS:
+                name, mime = ASSETS[url.path]
+                return self.respond(200, (STATIC / name).read_bytes(), mime)
+            if url.path == "/api/options":
+                models, weather = inventory()
+                return self.reply(200, {"models": models, "weather": [data for _, data in weather.values()],
+                                        "annual_weather": [data for _, data in annual_inventory(weather).values()],
+                                        "annual_groups": ANNUAL_GROUPS,
+                                        "metrics": list(METRICS.values()), "planners": [vars(choice) for choice in list_chat_models()]})
+            if url.path == "/api/targets":
+                values = parse_qs(url.query)
+                model = get_model(values.get("model_id", [None])[0], values.get("revision", [None])[0])
+                return self.reply(200, {"zones": selectable_zones(model)})
+            if url.path == "/api/batches":
+                include_deleted = parse_qs(url.query).get("include_deleted") == ["1"]
+                return self.reply(200, {"batches": batches(include_deleted=include_deleted)})
+            if match := ROUTE.fullmatch(url.path):
+                if match[2] is None:
+                    return self.reply(200, batch_view(match[1]))
+                if match[2] == "activity":
+                    return self.stream_activity(study_path(match[1]))
+                if match[2] == "outage-curve":
+                    query = parse_qs(url.query)
+                    return self.reply(200, batch_outage_curve(match[1], int(query.get("round", ["0"])[0]),
+                                                             query.get("zone", [""])[0], query.get("index", ["air"])[0]))
+            self.reply(404, {"error": "找不到该页面。"})
+        except FileNotFoundError as error:
+            self.reply(404, {"error": str(error)})
+        except (OSError, ValueError, KeyError) as error:
+            self.reply(400, {"error": str(error)})
+
+    def do_POST(self) -> None:
+        origin = self.headers.get("Origin")
+        if not self.allowed_host() or (origin and origin != f"http://{self.headers.get('Host')}"):
+            return self.reply(403, {"error": "请通过本机工作台操作。"})
+        if self.headers.get_content_type() != "application/json":
+            return self.reply(415, {"error": "请求需要 JSON 格式。"})
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= 32768:
+                return self.reply(413, {"error": "请求长度不符合要求。"})
+            payload = json.loads(self.rfile.read(length))
+            if not isinstance(payload, dict):
+                raise ModelError("请求需要 JSON 对象。")
+            if self.path == "/api/batches":
+                identity = create_batch(payload)
+                start_driver(identity, prepare_only=True)
+                return self.reply(201, {"id": identity})
+            if (match := ROUTE.fullmatch(self.path)) and match[2] not in {None, "activity", "outage-curve"}:
+                identity, action = match.groups()
+                if action == "delete":
+                    if payload != {"confirm": identity}:
+                        raise ModelError("请确认要永久删除的批次。")
+                    try:
+                        delete_batch(identity)
+                    except BlockingIOError:
+                        return self.reply(409, {"error": "请等待实验结束或停止运行后再删除。"})
+                    return self.reply(200, {"id": identity})
+                if action == "planner":
+                    try:
+                        configure_planner(identity, payload)
+                    except BlockingIOError:
+                        return self.reply(409, {"error": "请在开始前或批次暂停时更换模型。"})
+                    return self.reply(200, {"id": identity})
+                if action == "replay":
+                    if set(payload) != {"round"}:
+                        raise ModelError("请选择要复跑的轮次。")
+                    try:
+                        replay_round(identity, payload["round"])
+                    except BlockingIOError:
+                        return self.reply(409, {"error": "请在批次结束或停止后复跑。"})
+                    start_driver(identity)
+                    return self.reply(202, {"id": identity})
+                if action == "extend":
+                    if set(payload) != {"rounds"}:
+                        raise ModelError("请选择要追加的轮数。")
+                    try:
+                        extend_batch(identity, payload["rounds"])
+                    except BlockingIOError:
+                        return self.reply(409, {"error": "当前批次结束或停止后才能追加轮次。"})
+                    start_driver(identity)
+                    return self.reply(202, {"id": identity})
+                view = batch_view(identity)
+                state = view["state"]
+                baseline_status = state.get("baseline_status")
+                if action == "prepare":
+                    if not baseline_status or baseline_status == "ready" or view["driver_active"]:
+                        return self.reply(409, {"error": "该批次在当前状态下无法准备基准。"})
+                    start_driver(identity, prepare_only=True)
+                    return self.reply(202, {"id": identity})
+                if state.get("kind") != "outage" or state["status"] in FINAL:
+                    return self.reply(409, {"error": "该批次在当前状态下无法执行此操作。"})
+                if action == "resume" and baseline_status not in {None, "ready"}:
+                    return self.reply(409, {"error": "基准准备完成后才能开始实验。"})
+                if action == "stop" and not stop_batch(identity):
+                    return self.reply(409, {"error": "批次已经结束。"})
+                start_driver(identity, prepare_only=action == "stop" and baseline_status in {"needed", "preparing", "failed"})
+                return self.reply(202, {"id": identity})
+            self.reply(404, {"error": "找不到该操作。"})
+        except FileNotFoundError as error:
+            self.reply(404, {"error": str(error)})
+        except (OSError, ValueError, KeyError) as error:
+            self.reply(400, {"error": str(error)})
+
+    def log_message(self, message: str, *args) -> None:
+        if not (self.command == "GET" and self.path.startswith("/api/")):
+            super().log_message(message, *args)
+
+
+def serve(port: int) -> int:
+    if not 1 <= port <= 65535:
+        raise OSError("端口须在 1 至 65535 之间。")
+    with ThreadingHTTPServer(("127.0.0.1", port), WorkbenchHandler) as server:
+        print(f"AutoResearch 工作台  http://127.0.0.1:{server.server_port}", flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            return 0
+    return 0

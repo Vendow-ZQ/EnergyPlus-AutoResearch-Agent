@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title data-en="Research Workbench · AutoResearch">研究工作台 · AutoResearch</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <main>
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+        <div><strong>AutoResearch</strong><small>ENERGYPLUS</small></div>
+        <button id="language-toggle" type="button" lang="en" aria-label="Switch to English">English</button>
+      </div>
+      <div class="batch-controls">
+        <button id="manage-batches" data-en="Manage Batches">管理批次</button>
+        <button id="new-batch" type="button" class="primary" data-en="+ New Batch">＋ 新建批次</button>
+      </div>
+    </header>
+    <p id="boot" class="form-error" role="alert" data-en="Connecting to the local research service…">正在连接本地研究服务。</p>
+    <section id="empty" class="empty-page" hidden><h1 data-en="No batches yet">暂无实验批次</h1><p data-en="Select New Batch to get started.">点击「新建批次」开始。</p></section>
+    <section id="dashboard" aria-label="批次概览" data-en-aria-label="Batch overview" hidden>
+      <header class="batch-header">
+        <div class="batch-identity"><div id="batch-id" class="batch-id"></div><div class="title-row"><h1 id="title"></h1><span id="batch-status" class="pill"></span></div></div>
+        <div class="batch-controls">
+          <button id="change-planner" disabled data-en="Change Model">更换模型</button>
+          <button id="experiment-action" class="primary" disabled data-en="Start Experiment">开始实验</button>
+          <button id="prepare" hidden data-en="Prepare Baseline">准备基准</button>
+        </div>
+      </header>
+      <p id="batch-error" class="form-error" role="alert" hidden></p>
+      <p id="action-error" class="form-error" role="alert" hidden></p>
+      <dl id="configuration" class="configuration"></dl>
+      <div class="experiment-workspace">
+        <section class="panel activity-panel" aria-labelledby="activity-title">
+          <div class="panel-header activity-header">
+            <div><h2 id="activity-title" data-en="Live Activity">实验实况</h2><p id="activity-stage"></p></div>
+            <button id="jump-activity" class="jump-activity" disabled data-en="Jump to Latest ↓">跳到最新 ↓</button>
+          </div>
+          <div id="activities" class="activities" role="log" aria-live="off" aria-label="Agent ReAct 活动" data-en-aria-label="Agent ReAct activity" tabindex="0"></div>
+        </section>
+        <section class="panel round-panel" aria-labelledby="rounds-title">
+          <div class="panel-header round-heading">
+            <div><h2 id="rounds-title" data-en="Findings">实验结论</h2><p id="round-context"></p></div>
+            <div class="round-actions">
+              <select id="report-round" aria-label="选择分析报告" data-en-aria-label="Select report"></select>
+              <button id="replay-round" hidden data-en="Rerun Round…">复跑本轮…</button>
+            </div>
+          </div>
+          <div class="round-details">
+            <section class="report-section" aria-labelledby="result-title">
+              <div class="result-heading">
+                <div><h3 id="result-title" data-en="Results">实验结果</h3><p id="result-index" class="result-index" hidden></p></div>
+                <select id="report-zone" aria-label="选择结果热区" data-en-aria-label="Select results zone"></select>
+              </div>
+              <div id="result-metrics"></div>
+              <section id="outage-curve" class="outage-curve" aria-labelledby="outage-curve-title" hidden>
+                <div class="result-heading">
+                  <h4 id="outage-curve-title" data-en="Temperature During the Outage">断电温度曲线</h4>
+                  <select id="curve-index" aria-label="选择温度曲线指标" data-en-aria-label="Select temperature series"></select>
+                </div>
+                <p id="curve-message" class="empty-copy" role="status"></p>
+                <div id="curve-plot" hidden>
+                  <div id="curve-legend" class="curve-legend"></div>
+                  <canvas id="curve-canvas" tabindex="0" aria-describedby="curve-readout"></canvas>
+                  <p id="curve-readout" class="curve-readout"></p>
+                </div>
+              </section>
+            </section>
+            <section id="annual-results" class="report-section" aria-labelledby="annual-title" hidden>
+              <div class="result-heading">
+                <h3 id="annual-title" data-en="Annual Normal-Operation Metrics">全年常态运行指标</h3>
+                <select id="annual-report-zone" aria-label="选择全年指标热区" data-en-aria-label="Select annual metrics zone" hidden></select>
+              </div>
+              <div id="annual-metrics"></div>
+            </section>
+            <div id="round-details"></div>
+          </div>
+        </section>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="manage-dialog" aria-labelledby="manage-title">
+    <header class="dialog-header"><h2 id="manage-title" data-en="Manage Batches">管理批次</h2><button type="button" class="primary" id="manage-new" data-en="+ New Batch">＋ 新建批次</button></header>
+    <div class="batch-management">
+      <ul id="manage-list" class="managed-batches" aria-label="实验批次" data-en-aria-label="Research batches"></ul>
+      <p id="manage-feedback" class="form-error" role="status" hidden></p>
+    </div>
+    <form method="dialog" class="dialog-footer"><button data-en="Close">关闭</button></form>
+  </dialog>
+  <dialog id="delete-batch-dialog" aria-labelledby="delete-batch-title">
+    <form method="dialog" class="stop-form">
+      <h2 id="delete-batch-title" data-en="Delete this batch?">删除实验批次？</h2>
+      <p id="delete-batch-context"></p>
+      <footer class="dialog-footer"><button value="cancel" autofocus data-en="Cancel">取消</button><button value="next" class="danger" data-en="Continue…">继续删除…</button></footer>
+    </form>
+  </dialog>
+  <dialog id="confirm-delete-dialog" aria-labelledby="confirm-delete-title">
+    <form id="delete-batch-form" class="stop-form">
+      <h2 id="confirm-delete-title" data-en="Permanently delete this batch?">确认永久删除？</h2>
+      <p id="confirm-delete-context"></p>
+      <p id="delete-batch-error" class="form-error" role="alert" hidden></p>
+      <footer class="dialog-footer"><button type="button" id="cancel-delete-batch" autofocus data-en="Cancel">取消</button><button class="danger solid" type="submit" data-en="Delete Permanently">永久删除</button></footer>
+    </form>
+  </dialog>
+  <dialog id="create-dialog" aria-labelledby="create-title">
+    <form id="create-form">
+      <header class="dialog-header"><div><h2 id="create-title" data-en="New Research Batch">新建实验批次</h2><p data-en="Configure the baseline and evaluation scope.">设置基准条件与评价范围。</p></div><button type="button" class="icon-button" id="close-create" aria-label="关闭" data-en-aria-label="Close">×</button></header>
+      <div class="form-body">
+        <div class="fields"><label><span data-en="Baseline model">基准模型</span><select name="baseline" required></select></label><label><span data-en="Outage weather">断电实验天气</span><select name="weather_id" required></select></label></div>
+        <fieldset>
+          <legend data-en="Evaluation zones">评价热区</legend>
+          <label><span data-en="Search zones">搜索热区</span><input type="search" id="zone-filter" placeholder="输入热区名称" data-en-placeholder="Enter a zone name"></label>
+          <div id="zone-options" class="zone-options" role="group" aria-label="评价热区多选" data-en-aria-label="Select evaluation zones"></div>
+          <p id="zone-count" class="form-hint" aria-live="polite"></p>
+        </fieldset>
+        <div class="fields">
+          <label><span data-en="Scenario">实验情景</span><select name="outage_hours"><option value="24" data-en="24 h outage">断电 24 小时</option><option value="48" data-en="48 h outage">断电 48 小时</option><option value="72" data-en="72 h outage">断电 72 小时</option><option value="168" data-en="7-day outage">断电 7 天</option></select></label>
+          <label><span data-en="Outage date">断电日期</span><input name="outage_date" type="date" required></label>
+          <label><span data-en="Outage start time">断电开始时间</span><select name="start_hour"><option value="00">00:00</option><option value="12">12:00</option></select></label>
+          <label><span data-en="Maximum rounds">最大实验轮数</span><input name="max_rounds" type="number" min="1" max="8" required value="2"></label>
+        </div>
+        <fieldset>
+          <legend data-en="Thermal resilience metrics">热韧性指标</legend>
+          <div class="metric-options metric-index" role="group" aria-label="热舒适指数" data-en-aria-label="Thermal comfort index">
+            <label><input type="radio" name="resilience_index" value="HI">HI</label>
+            <label><input type="radio" name="resilience_index" value="SET" checked>SET</label>
+          </div>
+          <div id="metric-options" class="metric-options" role="group" aria-label="选择报告指标" data-en-aria-label="Select report metrics"></div>
+        </fieldset>
+        <fieldset>
+          <legend data-en="Annual metrics under normal power">全年常态运行指标</legend>
+          <div id="annual-groups" class="metric-options" role="group" aria-label="全年指标多选" data-en-aria-label="Select annual metrics"></div>
+          <div id="annual-settings" class="annual-settings" hidden>
+            <label><span data-en="Annual weather">全年天气</span><select name="annual_weather"></select></label>
+            <div id="annual-occupied" class="annual-settings" hidden>
+              <div class="fields"><label><span data-en="Occupied overheating threshold (°C)">占用过热气温阈值 (°C)</span><input name="threshold_c" type="number" min="0" max="60" step="0.1" placeholder="输入本研究采用的阈值" data-en-placeholder="Enter the threshold for this study"></label><label><span data-en="Threshold reference">阈值依据</span><input name="threshold_basis" maxlength="160" placeholder="例如研究协议或标准条款" data-en-placeholder="e.g. study protocol or standard"></label></div>
+              <div><p class="form-hint" data-en="Bedroom results are reported separately for 22:00–07:00. Select the bedrooms from your evaluation zones.">卧室夜间单列 22:00–07:00。请从所选热区中勾选卧室。</p><div id="bedroom-options" class="metric-options" role="group" aria-label="卧室热区" data-en-aria-label="Bedroom zones"></div></div>
+            </div>
+            <details id="annual-cooling" hidden>
+              <summary data-en="Cooling outputs and coverage">供冷输出与覆盖范围</summary>
+              <p class="form-hint" data-en="Cooling energy and peak load require complete sensible and latent outputs. Metrics are unavailable without verified outputs.">累计供冷和峰值使用完整的显热、潜热输出。未填写经过核验的输出时，相关指标会标为不可用。</p>
+              <label><span data-en="Cooling output keys and weights">供冷输出键与代表权重</span><textarea name="cooling_sources" rows="2" placeholder="每行一个 EnergyPlus 输出键及权重，使用 | 分隔" data-en-placeholder="One EnergyPlus output key and weight per line, separated by |"></textarea></label>
+              <label><span data-en="Cooling coverage and scaling basis">供冷覆盖范围与放大依据</span><input name="cooling_scope" maxlength="160"></label>
+              <div class="fields"><label><span data-en="Conditioned area (m², optional)">空调面积 (m²，可选)</span><input name="conditioned_area_m2" type="number" min="0.01" step="any" placeholder="默认读取模型的空调面积" data-en-placeholder="Uses the model’s conditioned area by default"></label><label><span data-en="Floor area reference">面积依据</span><input name="conditioned_area_basis" maxlength="160"></label></div>
+            </details>
+            <details id="annual-hvac" hidden>
+              <summary data-en="HVAC metering scope">空调用电计量范围</summary>
+              <p class="form-hint" data-en="Defaults to the EnergyPlus Electricity:HVAC meter. You can specify verified submeters and the equipment they cover.">默认采用 EnergyPlus 的 Electricity:HVAC 表。可填写经核验的空调分表和其计入设备。</p>
+              <label><span data-en="HVAC submeter names">空调分表名称</span><textarea name="hvac_meters" rows="2" placeholder="每行一个互不重复计量的分表" data-en-placeholder="One non-overlapping submeter per line"></textarea></label>
+              <label><span data-en="Equipment and coverage">计入设备与范围</span><input name="hvac_scope" maxlength="160"></label>
+            </details>
+          </div>
+        </fieldset>
+        <label><span data-en="Experiment model">实验模型</span><select name="planner"><option value="reference" data-en="Reference strategy · Local rules">参考策略 · 本地规则</option></select></label>
+        <p id="form-error" class="form-error" role="alert" hidden></p>
+      </div>
+      <footer class="dialog-footer"><button type="button" id="cancel-create" data-en="Cancel">取消</button><button type="submit" class="primary" id="create-submit" data-en="Create Batch">创建批次</button></footer>
+    </form>
+  </dialog>
+  <dialog id="stop-dialog" aria-labelledby="stop-title">
+    <form method="dialog" class="stop-form"><h2 id="stop-title" data-en="Stop the current batch?">停止当前批次？</h2><p data-en="The running simulation will stop. Completed rounds and the baseline will be kept so the experiment can continue later.">正在运行的仿真会停止。已完成的轮次和基线会保留，之后可以继续实验。</p><footer class="dialog-footer"><button value="back" autofocus data-en="Back">返回</button><button value="stop" class="danger solid" data-en="Confirm Stop">确认停止</button></footer></form>
+  </dialog>
+  <dialog id="extend-dialog" aria-labelledby="extend-title">
+    <form id="extend-form" class="stop-form">
+      <h2 id="extend-title" data-en="Continue Experiment">继续实验</h2><p id="extend-context"></p>
+      <label><span data-en="Additional rounds">追加轮数</span><input name="rounds" type="number" min="1" max="8" value="1" required autofocus></label>
+      <p id="extend-error" class="form-error" role="alert" hidden></p>
+      <footer class="dialog-footer"><button type="button" id="cancel-extend" data-en="Cancel">取消</button><button type="submit" class="primary" data-en="Run More Rounds">开始追加轮次</button></footer>
+    </form>
+  </dialog>
+  <dialog id="replay-dialog" aria-labelledby="replay-title">
+    <form id="replay-form" class="stop-form">
+      <h2 id="replay-title" data-en="Rerun This Round">复跑本轮方案</h2><p id="replay-context"></p>
+      <p id="replay-error" class="form-error" role="alert" hidden></p>
+      <footer class="dialog-footer"><button type="button" id="cancel-replay" autofocus data-en="Cancel">取消</button><button type="submit" class="primary" data-en="Start Rerun">开始复跑</button></footer>
+    </form>
+  </dialog>
+  <dialog id="planner-dialog" aria-labelledby="planner-title">
+    <form id="planner-form" class="stop-form">
+      <h2 id="planner-title" data-en="Change Model">更换模型</h2>
+      <label><span data-en="Experiment model">实验模型</span><select name="planner" required></select></label>
+      <p id="planner-error" class="form-error" role="alert" hidden></p>
+      <footer class="dialog-footer"><button type="button" id="cancel-planner" data-en="Cancel">取消</button><button type="submit" class="primary" data-en="Save">保存</button></footer>
+    </form>
+  </dialog>
+</body>
+</html>
