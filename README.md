@@ -32,7 +32,9 @@ python3.12 -m venv .venv
 .venv/bin/python -m agent web
 ```
 
-打开 `http://127.0.0.1:8765`。运行测试用 `.venv/bin/python -m unittest discover -s tests -p 'test_*.py'`。涉及桃源、荔园构件清册的测试需要登记本地模型。
+打开 `http://127.0.0.1:8765`。新建批次时选模型版本、断电工况、评价指标、允许措施和预算。批次内进入「研究证据」可做组合实验，顶部「研究积累」可比较已审计的结果。
+
+[离线测试](DEVELOPMENT_SOP.md#当前离线回归)可在仓库根目录运行。真实试跑需准备[本地模型库](models/README.md)和相应天气文件。使用历史批次 ID 的复跑命令还需对应的本地账本与仿真文件。
 
 | 文档 | 用途 |
 |---|---|
@@ -117,7 +119,7 @@ Web 断电批次把允许的措施、对象和参数冻结为同一张候选清�
 从仓库根目录运行日常离线回归。
 
 ```bash
-.venv/bin/python -m unittest discover -s agent/tests -p 'test_*.py'
+.venv/bin/python -m unittest discover -s tests -p 'test_*.py'
 ```
 
 本机凭证使用 `.env`，聊天记录使用 `.sessions/`。配置模板只填写公开参数和模型版本引用，实验产物按下节放到实验工作区。

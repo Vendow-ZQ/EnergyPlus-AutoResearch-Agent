@@ -74,17 +74,7 @@
 
 ### 统一基准
 
-从仓库根目录运行。桃源选择 `taoyuan_20261217_031115`，荔园选择 `liyuan_20261217_030903`。历史四场景图表保留各自的旧基准。正式换版须把断电与正常供电配对重跑。正常供电拟合记录见模型试验报告（本地 `../docs/auto_research/README.md`）。
-
-```bash
-for building in taoyuan liyuan; do
-  .venv/bin/python scripts/modeling/uniform_fit.py "$building"
-  .venv/bin/python scripts/modeling/score_uniform_fit.py "$building"
-done
-.venv/bin/python scripts/modeling/plot_uniform_fit.py
-```
-
-这段命令复用已成功的试算，并读取 SQL 和实测数据重新计算。全新试算应在独立的模型工作副本中，保留父版本及其运行目录，使用空的 `experiments/uniform/`。荔园保留 PixelCounting，求解环境需支持本地图形上下文。仅在发布新基准时调用 `register_uniform_fit.py`，它会新建模型版本、更新参数和登记清单。复核已有版本无需重复发布。
+先按[模型库说明](models/README.md)登记模型版本、天气和工作流依赖。历史对照使用桃源 `taoyuan_20261217_031115` 和荔园 `liyuan_20261217_030903`。拟合脚本与原始观测保存在论文工作区。新模型可在工作台生成自己的冻结基准。正式更换基准时一起重跑断电和正常供电对照。使用 PixelCounting 的模型还需本地图形环境。
 
 ### Web 操作
 
@@ -95,14 +85,15 @@ done
 
 ### 命令行与实际文件
 
-以下命令使用同一实投断电模型，依据最不利室温超限度时筛选。需已存在相应批次。用新批次时换成实际批号与契约 ID。默认四个进程，低负载环境可用 `--workers 2`。去掉 `--reuse` 会重新启动全部九加四次求解。
+先在 Web 准备并审计基准。在下面命令中，用自己批次的 ID 与候选 ID 替换示例占位符。室温目标需用 `--criteria` 提供 JSON，至少写入 `air_threshold_c` 和 `threshold_basis`。用 HI 或 SET 排序时，可省略这个文件并将 `--confirm` 改为对应指标。
 
 ```bash
-.venv/bin/python -m agent.research.physics_matrix 20261217031135 \
-  window_glazing-acee28af33b472 window_glazing-7743ebc8c9143d \
-  roof_insulation-486bff80467a38 roof_insulation-ff34c77d821812 \
-  --criteria docs/auto_research/development_only.json --confirm air --reuse
+.venv/bin/python -m agent.research.physics_matrix '批次ID' \
+  '玻璃档位1-ID' '玻璃档位2-ID' '屋面档位1-ID' '屋面档位2-ID' \
+  --criteria path/to/criteria.json --confirm air --reuse
 ```
+
+`--reuse` 从已核验的仿真产物重算。省略它会重新提交本次矩阵所需的求解。默认四个工作进程，可用 `--workers 2` 限制并行数。
 
 筛选仅接受逐组验证可还原为 10 分钟的历史天气。气象状态和辐射率须一致，雨深累加。保持整楼、完整日期与断电日程。只有原步长基准与冻结结果一致才输出复核报告。若无粗筛气象依据，用 `--minutes 1` 直接验证所选矩阵，省略 `--confirm`。该路径仍要求已审计的 1 分钟基准及两种相容的整栋措施。每组基于原始 SQL 计算指标，不从经验值直接预测效果。
 
@@ -116,19 +107,19 @@ done
 
 ## 五批配对试验与原步长提名复核
 
-在仓库根目录运行。原始研究目录与物理产物均保存在本机。第一条只重放并校验封存记录，第二条还会重新核验两个提名及其基准的原步长 SQL。第三条用于从已有锚点创建独立新记录，名称须未使用，按需执行。用新工况时先通过 Web 创建并准备基准，在协议副本中填写实际批号和候选 ID。
+在仓库根目录运行。前两条命令需要已有的 `workbench/campaigns/ty1218/` 与关联批次、物理产物。第三条用本地协议新建研究，名称须未使用。先通过 Web 准备三个工况的锚点基准，再在协议文件里填写对应批号、候选 ID 等信息。协议校验见 [transfer_campaign.py](research/transfer_campaign.py)。
 
 ```bash
 .venv/bin/python -m agent.research.transfer_campaign ty1218
 .venv/bin/python -m agent.research.transfer_campaign ty1218 --confirm
-.venv/bin/python -m agent.research.transfer_campaign ty_repeat --init docs/auto_research/ty1218/protocol.json --confirm
+.venv/bin/python -m agent.research.transfer_campaign ty_repeat --init path/to/protocol.json --confirm
 ```
 
 三个锚点是同版桃源全楼、同一气象、同一 24 小时断电与 72 小时恢复口径，按日期递增。仅改变日期和开始时刻。以原窗 SHGC 0.50、屋面 30 mm 为原点，两档降 SHGC 与两档增加厚度组成八个改造候选。每批五轮。两组对照均从零学习，迁移组分别读第一批、第一批和第三批。对照与迁移共享工况物理表，只揭示选中项。完成后才做全表最优、八个不同首选和固定最大幅度比较。离线敏感性分析不另计批次。
 
 若要中止，在 `workbench/campaigns/<名称>/` 创建空文件 `stop`。取消后移走此文件，重跑同名命令，不再传 `--init`。首轮准备需保留 Web 原批和候选输入。原始输入、仿真产物、冻结契约或动作不一致时先查原因，不能强行略过校验。同名重放核查历史，不会自动按新代码重算历史评分。若更改评分或数据，另建研究并记录差异。
 
-查看 `results.json` 的逐轮观察、父批和物理归档，`review.json` 的更新比较和 `B03/full.json`、`B05/full.json` 的原步长结果。主读数是每轮迄今最佳方案相对不改造的 HI 增分的算术平均，次读数是最终 HI 及对应 SET。该试点仅支持比较同一候选表的访问顺序，无法用来估计真实节省的求解次数。
+查看 `results.json` 的逐轮观察、父批和物理归档，`review.json` 的更新比较和 `B03/full.json`、`B05/full.json` 的原步长结果。主读数是每轮迄今最佳方案相对不改造的 HI 增分的算术平均，次读数是最终 HI 及对应 SET。分别登记用于建候选表的实际求解、原步长复核、回放中的候选访问和缓存复用。两次迁移都从第 3 轮提前到第 1 轮命中表内最佳，最终 HI 增分与各自对照相同。固定最大改造规则也在首轮命中。回放的两轮差对应候选访问顺序，正式对照以实际提交的求解次数计量。
 
 ### v4 假设与复核
 

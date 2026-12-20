@@ -7,7 +7,7 @@
 1. **确定落点和影响范围。** 从正常入口追踪现有调用链，找出负责的模块和可复用的接口。改名或迁移前查 import、测试、文档及持久化格式的使用方。
 2. **按职责实现。** 保持界面、会话、运行循环、协议和工具的依赖方向。Tool 新增或更改时，同步核对 schema、参数检查、执行入口及注册。Prompt 或 Skill 变更时，核对实际加载的位置与触发条件。
 3. **验证正常入口和相关异常。** 代码变更运行下方离线回归。对新行为和现有测试未覆盖的回归点补充验证。按下表选取受影响的场景核验，涉及实际外部 API 或仿真求解时单独记录实测。
-4. **同步文档和验收结果。** 使用方式及文件位置更新 README，职责、依赖或数据格式更新 Architecture，开发步骤及验收条件更新 SOP。记录执行的命令、结果和仍未验证的项目。纯文档改动核对链接、文件路径、命令和三份文档的一致性。
+4. **同步文档和验收结果。** 使用方式及文件位置更新 README，职责、依赖或数据格式更新 Architecture，开发步骤及验收条件更新 SOP。记录执行的命令、结果和仍未验证的项目。纯文档改动核对链接、文件路径、命令和相关文档的一致性。分开检查独立仓库和论文工作区的相对路径。
 
 | 改动范围 | 验收标准 |
 |---|---|
@@ -19,7 +19,7 @@
 | 研究、仿真与评价 | 核对输入快照、日志、原始输出与指标引用。断电验收覆盖基准只算一次、两轮不同候选、上一轮评价传给下一轮假设，以及预算用尽后保存下一轮方案。检查旧运行通过统一读取入口取证，年度验收核对完整时间轴、显热潜热口径、同时峰值和占用覆盖 |
 
 ```bash
-.venv/bin/python -m unittest discover -s agent/tests -p 'test_*.py'
+.venv/bin/python -m unittest discover -s tests -p 'test_*.py'
 ```
 
 ## 研究阶段与交付目标
@@ -82,7 +82,7 @@ B518 工程试点使用 `study start/status/resume` 和 [案例配置](configs/c
 在仓库根目录执行。单措施脚本保存候选登记、候选 OSM、实跑 IDF、ERR／SQL、物理输出摘要及 HI／SET。更换候选编号可以发起新的独立试验。指定与既有记录完全相同的编号时可复核原产物。下表的局部工程试点用于验证物理机制，整栋批次按上方命令另行验收。
 
 ```bash
-.venv/bin/python -m unittest discover -s agent/tests -p 'test_*.py'
+.venv/bin/python -m unittest discover -s tests -p 'test_*.py'
 .venv/bin/python -m agent.tests.integration.verify_multimeasure_batch
 .venv/bin/python -m agent.tests.integration.verify_taoyuan_measures window_glazing Window_F05_B518 .35 b518-registry-glazing-01
 .venv/bin/python -m agent.tests.integration.verify_taoyuan_measures roof_insulation 'Surface 814' .075 b518-registry-roof-01
@@ -161,7 +161,7 @@ B518 工程试点使用 `study start/status/resume` 和 [案例配置](configs/c
 5. 比对契约、OSM 和实际 IDF 覆盖记录，再复算 SQL。综合分改善不能代替物理诊断。保存带版本的测试结果、未解决事项和下次验收标准。
 
 ```bash
-.venv/bin/python -m unittest discover -s agent/tests -p 'test_*.py'
+.venv/bin/python -m unittest discover -s tests -p 'test_*.py'
 node --check ui/web_static/app.js
 .venv/bin/python -m agent.tests.integration.replay_planner_evidence 20261217020505 --after 5
 .venv/bin/python -m agent.research.batch_audit 20261217020505
@@ -188,9 +188,9 @@ node --check ui/web_static/app.js
 从仓库根目录执行。单元测试无需外部模型 API。后两条命令读取已有本地账本。
 
 ```bash
-.venv/bin/python -m unittest discover -s agent/tests -p 'test_*.py'
+.venv/bin/python -m unittest discover -s tests -p 'test_*.py'
 node --check ui/web_static/app.js
-git diff --check -- agent docs models scripts
+git diff --check
 .venv/bin/python -m agent.tests.integration.replay_planner_evidence 20261217020505 --after 5
 .venv/bin/python -m agent.research.batch_audit 20261217031135
 ```
@@ -204,10 +204,20 @@ git diff --check -- agent docs models scripts
 ## 配对学习与计量验收 · 2026-12-18
 
 - 修改策略前锁定学习来源、目标、预算、主指标和强规则参照。只改 `research/transfer_policy.py` 中的策略时，新建研究目录，禁止复用旧实验名覆盖结果。保持 `decide` 无文件访问，只返回允许的动作及预测。执行端必须先写动作再查询物理观察，未知、重复动作均终止。
-- 用 `python -m unittest agent.tests.test_transfer_campaign` 检查负反馈、五批隔离、决策顺序、改写已存观察、重复和越界、缺失 Token、页面路由。兼容服务上的用量尾包与默认完成即退出分别由 `test_chat_agent.py` 覆盖。仓库根目录执行 `.venv/bin/python -m unittest discover -s agent/tests -p 'test_*.py'` 和 `node --check ui/web_static/app.js`。本次 153 项通过。
+- 用 `python -m unittest agent.tests.test_transfer_campaign` 检查负反馈、五批隔离、决策顺序、改写已存观察、重复和越界、缺失 Token、页面路由。兼容服务上的用量尾包与默认完成即退出分别由 `test_chat_agent.py` 覆盖。仓库根目录执行 `.venv/bin/python -m unittest discover -s tests -p 'test_*.py'` 和 `node --check ui/web_static/app.js`。本次 153 项通过。
 - 加速回归须分别计原步长冷启动、粗步长冷启动、从 SQL 重算、仅核验归档重放。检查九组同输入的指标、诊断、审计和原始输出哈希逐项一致。多进程耗时之和不能代替墙钟时间。首个试点结果见 五批记录（本地 `../docs/auto_research/ty1218/README.md`）。
 - 启动 `.venv/bin/python -m agent web`，点击「Time & Tokens」。默认展开当前批次，逐轮核对时间、输入、输出和缓存计数。HTTP 测试覆盖首页、`/usage`、`/usage.css` 和 `/api/usage`。Codex 开发任务可显式执行 `.venv/bin/python -m agent.ui.usage_board --capture-turn --export /private/tmp/research-usage.html`，同一任务重复采集只更新同一个计数快照。未提供本地线程计数器时去掉采集参数。不要用字数估算账单。
 - 断电研究批次的 Chat Completions 默认请求末尾用量包。不兼容的 profile 可设置 `LLM_STREAM_USAGE=0`。额外读取一个事件，可能受流空闲超时影响。TUI 默认关闭，保留收到结束帧立即结束的行为。Responses 读取终帧用量。此改动通过本地模拟协议测试，未核对在线账单。
+
+### 当前离线回归
+
+按 [README](README.md#安装与启动) 安装后，从仓库根目录执行。`tests/` 位于仓库根目录。
+
+```bash
+.venv/bin/python -m unittest discover -s tests -p 'test_*.py'
+```
+
+登记本地模型的验收环境通过 163 项。干净检出时通过 160 项，另有 3 项因缺少本地建筑模型而跳过。真实求解、在线模型和独立案例验证分别记录在各自的验收中。
 
 ### 工作台命名与界面验收
 
