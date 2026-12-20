@@ -1,0 +1,20 @@
+* { box-sizing:border-box }
+body { background:#f3f6f8; color:#142239; margin:0; font:15px/1.55 system-ui,sans-serif; font-variant-numeric:tabular-nums }
+main { max-width:1120px; margin:auto; padding:36px 20px }
+h1 { font-size:clamp(22px,4vw,32px); margin:6px 0 }
+h2 { font-size:19px; margin:28px 0 12px }
+h3 { font-size:15px; margin:0 0 8px }
+small, p { color:#55677b; font-size:13px }
+header small { color:#166d66; font-weight:700; letter-spacing:2px }
+section, .cards>div { background:white; border:1px solid #dde6eb; border-radius:14px; padding:18px; margin-bottom:14px }
+.cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:12px }
+strong { color:#126b61; display:block; font-size:25px; margin-top:4px }
+.scroll { overflow:auto }
+table { width:100%; font-size:14px; border-collapse:collapse; white-space:nowrap; text-align:right }
+td,th { padding:10px; border-bottom:1px solid #e7edf0 }
+th { color:#56697c; font-size:13px; font-weight:600; background:#f5f8fa }
+td:first-child,th:first-child { text-align:left }
+tr:hover { background:#edf8f5 }
+details { margin-top:14px }
+summary { color:#126b61; cursor:pointer; font-weight:600 }
+progress { accent-color:#177669; vertical-align:middle; width:100px; margin-right:8px }

@@ -29,6 +29,15 @@ class WholeBuildingRetrofitTest(TestCase):
         for group in planner_options(options):
             self.assertGreater(group["target"]["count"], 1)
             self.assertNotIn("members", group["target"])
+        detailed = {row["type"]: row for row in planner_options(options, ["TZ_F05_B518"])}
+        windows = detailed["window_glazing"]
+        self.assertNotIn("baseline", windows["parameter"])
+        self.assertEqual(windows["target"]["baseline_distribution"],
+                         [{"count": 140, "value": 0.3}, {"count": 1, "value": 0.7}])
+        self.assertEqual(windows["target"]["evaluation_members"],
+                         [{"name": "Window_F05_B518", "zone": "TZ_F05_B518", "baseline": 0.7}])
+        for kind in ("roof_insulation", "reflective_roof"):
+            self.assertEqual(detailed[kind]["target"]["evaluation_members"][0]["name"], "Surface 814")
         for kind in {item["type"] for item in options}:
             with self.subTest(measure=kind):
                 full = next(item for item in options if item["type"] == kind)
@@ -49,6 +58,8 @@ class WholeBuildingRetrofitTest(TestCase):
         shade = next(item for item in options if item["type"] == "balcony_shading")
         self.assertEqual((shade["target"]["count"], shade["target"]["represented_count"]), (28, 172))
         self.assertEqual(shade["parameter"]["baseline"], 1.2)
+        target = planner_options([shade], ["TZ_F09_R01"])[0]["target"]
+        self.assertEqual(target["evaluation_members"][0]["baseline"], 1.2)
         self.assertTrue(prepare_operations({"measure": shade}, model))
         self.assertIn(["BalconyDoor_F09_Bath01", "Surface Outside Face Sunlit Fraction"],
                       diagnostic_outputs(options, ["TZ_F09_R01"]))

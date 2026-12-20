@@ -36,6 +36,7 @@ class ModelConfig:
     stream_idle_timeout_seconds: int = 300
     request_max_retries: int = 2
     stream_max_retries: int = 3
+    stream_usage: bool = False
 
 
 def normalize_profile(profile: str) -> str:
@@ -71,7 +72,7 @@ def list_chat_models() -> list[ChatModelChoice]:
     return choices
 
 
-def load_config(profile: str = DEFAULT_PROFILE, *, model: str | None = None) -> ModelConfig:
+def load_config(profile: str = DEFAULT_PROFILE, *, model: str | None = None, meter_usage: bool = False) -> ModelConfig:
     """Read the selected credentials, giving explicit options and environment variables priority."""
     profile = normalize_profile(profile)
     prefix = profile_prefix(profile)
@@ -105,5 +106,6 @@ def load_config(profile: str = DEFAULT_PROFILE, *, model: str | None = None) -> 
         base_url, config["LLM_API_KEY"], config["LLM_MODEL"], api_format, profile=profile,
         stream_idle_timeout_seconds=integer_setting("STREAM_IDLE_TIMEOUT_SECONDS", 300, 1, 1800),
         request_max_retries=integer_setting("REQUEST_MAX_RETRIES", 2, 0, 10),
+        stream_usage=bool(integer_setting("STREAM_USAGE", int(meter_usage), 0, 1)),
         stream_max_retries=integer_setting("STREAM_MAX_RETRIES", 3, 0, 10),
     )

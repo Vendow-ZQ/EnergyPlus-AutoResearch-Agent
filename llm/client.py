@@ -172,8 +172,9 @@ class ModelClient:
         read_stream = stream_responses if self.config.api_format == "responses" else stream_chat_completion
 
         def request(mark_open):
+            metering = {"include_usage": True} if read_stream is stream_chat_completion and self.config.stream_usage else {}
             return read_stream(self.client, self.config.model, messages, emit, tools=tools,
-                               tools_enabled=tools_enabled, on_open=mark_open)
+                               tools_enabled=tools_enabled, on_open=mark_open, **metering)
 
         return self._request(request, emit=emit, check_cancel=check_cancel)
 
@@ -184,8 +185,8 @@ class ModelClient:
 
 
 @contextmanager
-def open_model(profile: str = DEFAULT_PROFILE, *, model: str | None = None) -> Iterator[ModelClient]:
-    config = load_config(profile, model=model)
+def open_model(profile: str = DEFAULT_PROFILE, *, model: str | None = None, meter_usage: bool = False) -> Iterator[ModelClient]:
+    config = load_config(profile, model=model, meter_usage=meter_usage)
     timeout = Timeout(config.stream_idle_timeout_seconds, connect=15, write=60, pool=15)
     # Keep retry budgets here so each attempt can be observed and the SDK will not retry on top of them.
     with OpenAI(base_url=config.base_url, api_key=config.api_key, timeout=timeout, max_retries=0) as client:

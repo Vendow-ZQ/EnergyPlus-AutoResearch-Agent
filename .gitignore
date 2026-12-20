@@ -13,7 +13,7 @@ __pycache__/
 /workbench/
 /.studies/
 
-# Python builds and machine-specific OpenStudio installations.
+# Independent checkout artifacts.
 *.egg-info/
 build/
 dist/

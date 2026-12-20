@@ -2,10 +2,11 @@
 
 from collections import Counter
 from functools import lru_cache
+from dataclasses import dataclass, field as data_field
 from pathlib import Path
 from typing import Any
 
-from ..workspace import display_path, workspace_path
+from ..workspace import display_path, fingerprint, workspace_path
 from .candidates import open_candidate
 from .catalog import NATIVE_SUFFIXES, ModelError, ModelRevision, get_model, local_path, read_json, valid_id
 from .native import read_native
@@ -116,9 +117,26 @@ def input_path(model: ModelRevision, view: Any, workflow: dict | None = None) ->
     return local_path(model.folder, seed["path"]), "openstudio_seed"
 
 
+@dataclass(frozen=True)
+class SeedKey:
+    sha256: str
+    path: Path = data_field(compare=False)
+
+
+@lru_cache(maxsize=2)
+def parsed_seed(key: SeedKey):
+    data = read_osm(key.path)
+    if fingerprint(key.path) != key.sha256:
+        raise ModelError("Seed changed while reading it.")
+    data["objects"].sort(key=lambda obj: (obj["type"].casefold(), obj["name"].casefold(), obj["id"]))
+    return data
+
+
 @lru_cache(maxsize=4)
 def cached_input(path: Path, signature: tuple[int, ...]) -> dict:
-    data = read_osm(path) if path.suffix.lower() == ".osm" else read_native(path)
+    if path.suffix.lower() == ".osm":
+        return parsed_seed(SeedKey(fingerprint(path), path))
+    data = read_native(path)
     data["objects"].sort(key=lambda obj: (obj["type"].casefold(), obj["name"].casefold(), obj["id"]))
     return data
 

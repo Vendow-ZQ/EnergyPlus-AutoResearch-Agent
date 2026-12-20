@@ -6,12 +6,12 @@ from subprocess import TimeoutExpired
 from tempfile import TemporaryDirectory
 
 from ..events import EXPERIMENT_SUBMITTED
+from .openstudio import resolve_openstudio
 from ..experiment_hooks import wake_experiment_listeners
 from ..metrics.zone_temperature import compare_zone_temperature
 from ..workspace import atomic_text, candidate_lock, candidate_path, display_path, fingerprint, workspace_path
 from .candidates import copy_model_tree, open_candidate
 from .catalog import ModelError, ModelRevision, get_model, local_path, read_json
-from .openstudio import resolve_openstudio
 from .inspection import external_dependencies, read_input
 from .provenance import control_signatures
 from .run_state import experiment_folder, experiment_status, read_run_status

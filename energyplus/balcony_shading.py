@@ -70,12 +70,16 @@ def matching_members(model):
     return sorted(members, key=lambda row: row["object_id"])
 
 
+def member_baseline(row):
+    return row["original_depth"]
+
+
 def whole_building_options(model):
     members = matching_members(model)
     if not members:
         return
     for item in building_options("balcony_shading", "全楼阳台", members, "shade_depth", members[0]["allowed_depths"],
-                                 lambda row: row["original_depth"], "m"):
+                                 member_baseline, "m"):
         item["target"]["represented_count"] = sum(row["multiplier"] for row in members)
         yield item
 

@@ -12,10 +12,10 @@ from sys import executable as python_executable, float_info
 from threading import Thread
 
 from .. import workspace
+from .openstudio import resolve_openstudio
 from ..workspace import atomic_text, candidate_lock, candidate_path, command_environment, display_path, fingerprint
 from .candidates import copy_model_tree
 from .catalog import ModelError, ModelRevision, local_path, read_json
-from .openstudio import resolve_openstudio
 from .inspection import external_dependencies, read_input, workflow_info
 from .run_state import openstudio_run_folder, read_run_status
 
@@ -88,7 +88,7 @@ class RunCancelled(Exception):
     """The owner requested that this simulation stop."""
 
 
-def launch_openstudio(argv: list[str], workflow: Path, log: Path, timeout: int, cancel_file: Path | None = None) -> int:
+def launch_solver(argv: list[str], workflow: Path, log: Path, timeout: int, cancel_file: Path | None = None) -> int:
     if cancel_file is not None and cancel_file.is_file():
         raise RunCancelled
     with log.open("wb") as stream, subprocess.Popen(
@@ -113,6 +113,10 @@ def launch_openstudio(argv: list[str], workflow: Path, log: Path, timeout: int, 
                 pass
             process.wait()
             raise
+
+
+# Existing OpenStudio callers and native EnergyPlus share process cancellation.
+launch_openstudio = launch_solver
 
 
 def finish_run(
@@ -174,7 +178,8 @@ def finish_run(
     return result
 
 
-def launch_worker(run_dir: Path, result: dict, module: str, args: list[str], executable: Path) -> subprocess.Popen:
+def launch_worker(run_dir: Path, result: dict, module: str, args: list[str], executable: Path, *,
+                  extra_fds: tuple[int, ...] = ()) -> subprocess.Popen:
     log = run_dir / "worker.log"
     with (run_dir / ".worker.lock").open("wb") as lock, log.open("wb") as stream:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -188,7 +193,7 @@ def launch_worker(run_dir: Path, result: dict, module: str, args: list[str], exe
             [python_executable, "-m", module, str(workspace.AGENT_ROOT), *args],
             cwd=Path(__file__).resolve().parents[2],
             env=env, stdin=subprocess.DEVNULL,
-            stdout=stream, stderr=subprocess.STDOUT, start_new_session=True, pass_fds=(lock.fileno(),),
+            stdout=stream, stderr=subprocess.STDOUT, start_new_session=True, pass_fds=(lock.fileno(), *extra_fds),
         )
 
 

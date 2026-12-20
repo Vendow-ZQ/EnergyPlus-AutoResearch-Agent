@@ -28,6 +28,7 @@ class Measure:
     missing_baseline: bool = False
     audit_diagnostics: Callable | None = None
     whole_building_options: Callable | None = None
+    member_baseline: Callable | None = None
 
 
 REGISTRY = {
@@ -35,23 +36,27 @@ REGISTRY = {
         Measure("window_glazing", ("外窗玻璃", "Window glazing"), glazing.study_options,
                 glazing.prepare, glazing.apply, glazing.verify, glazing.describe, legacy_key="glazing",
                 legacy_request=glazing.legacy_request, legacy_receipt=lambda receipt: receipt["windows"],
-                diagnostics=glazing.diagnostics, whole_building_options=glazing.whole_building_options),
+                diagnostics=glazing.diagnostics, whole_building_options=glazing.whole_building_options,
+                member_baseline=glazing.member_baseline),
         Measure("roof_insulation", ("屋面保温", "Roof insulation"), roof_insulation.study_options,
                 roof_insulation.prepare, roof_insulation.apply, roof_insulation.verify, roof_insulation.describe,
                 "roof_insulation", roof_insulation.legacy_request, diagnostics=roof_insulation.diagnostics,
-                whole_building_options=roof_insulation.whole_building_options),
+                whole_building_options=roof_insulation.whole_building_options,
+                member_baseline=roof_insulation.member_baseline),
         Measure("wall_insulation", ("外墙保温", "Wall insulation"), wall_insulation.study_options,
                 wall_insulation.prepare, wall_insulation.apply, wall_insulation.verify, wall_insulation.describe,
                 diagnostics=wall_insulation.diagnostics),
         Measure("reflective_roof", ("高反射屋面", "Reflective roof"), reflective_roof.study_options,
                 reflective_roof.prepare, reflective_roof.apply, reflective_roof.verify, reflective_roof.describe,
-                diagnostics=reflective_roof.diagnostics, whole_building_options=reflective_roof.whole_building_options),
+                diagnostics=reflective_roof.diagnostics, whole_building_options=reflective_roof.whole_building_options,
+                member_baseline=reflective_roof.member_baseline),
         Measure("window_shading", ("外遮阳", "Window overhang"), window_shading.study_options,
                 window_shading.prepare, window_shading.apply, window_shading.verify, window_shading.describe,
                 diagnostics=window_shading.diagnostics),
         Measure("balcony_shading", ("阳台遮阳", "Balcony shading"), lambda model, windows, zones: (),
                 balcony_shading.prepare, balcony_shading.apply, balcony_shading.verify, balcony_shading.describe,
-                diagnostics=balcony_shading.diagnostics, whole_building_options=balcony_shading.whole_building_options),
+                diagnostics=balcony_shading.diagnostics, whole_building_options=balcony_shading.whole_building_options,
+                member_baseline=balcony_shading.member_baseline),
         Measure("natural_ventilation", ("可控自然通风", "Controlled natural ventilation"), natural_ventilation.study_options,
                 natural_ventilation.prepare, natural_ventilation.apply, natural_ventilation.verify, natural_ventilation.describe,
                 diagnostics=natural_ventilation.diagnostics),

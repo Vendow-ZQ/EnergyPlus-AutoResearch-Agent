@@ -26,7 +26,7 @@ EXPECTED_TOOLS = {
     "read_file", "edit_file", "run_terminal", "create_model_candidate", "run_openstudio", "set_window_glazing",
     "run_energyplus_experiment", "record_retrofit_plan",
     "build_experiment_model", "run_experiment_simulation", "compute_experiment_metrics", "evaluate_retrofit",
-    "read_experiment_evidence",
+    "read_experiment_evidence", "read_research_context",
 }
 
 
@@ -132,6 +132,21 @@ class ChatAgentTest(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, f"HTTP {status}"):
                     run_agent([{"role": "user", "content": "test"}], profile="default", model=None, emit=lambda _: None)
                 wait.assert_not_called()
+
+    def test_optional_usage_trailer_is_counted(self):
+        from agent.llm.client import open_model
+
+        def handler(request):
+            self.assertEqual(json.loads(request.content)["stream_options"], {"include_usage": True})
+            return sse(chunk({"content": "done"}, "stop"), dict(chunk({}), choices=[], usage={
+                "prompt_tokens": 91, "completion_tokens": 8, "total_tokens": 99,
+                "prompt_tokens_details": {"cached_tokens": 60}}))
+
+        self.use_endpoint(handler, stream_usage=True)
+        with open_model("default") as client:
+            turn = client.stream([{"role": "user", "content": "test"}], lambda _: None, tools=())
+        self.assertEqual(turn.usage, {"input": 91, "output": 8, "cached_input": 60})
+        self.assertEqual(turn.text, "done")
 
     def test_terminal_sse_event_completes_without_waiting_for_connection_close(self):
         terminal_events = {

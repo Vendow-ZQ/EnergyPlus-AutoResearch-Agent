@@ -39,13 +39,17 @@ def eligible_building(model):
     return sorted(approved, key=lambda member: member["object_id"])
 
 
+def member_baseline(row):
+    return row["absorptance"]
+
+
 def whole_building_options(model):
     members = eligible_building(model)
     if not members:
         return
     values = set.intersection(*(set(member["allowed"]) for member in members))
     yield from building_options("reflective_roof", "全楼外露屋面", members, "solar_absorptance",
-                                sorted(values), lambda row: row["absorptance"], "1")
+                                sorted(values), member_baseline, "1")
 
 
 def prepare(model, item, *, legacy):

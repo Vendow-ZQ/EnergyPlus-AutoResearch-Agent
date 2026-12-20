@@ -1,3 +1,4 @@
+import {installContext} from "./context.js";
 import createMarkdown from "./markdown-it-15.0.3.mjs";
 import {enhanceSelect, syncSelect} from "./select.js";
 
@@ -77,6 +78,7 @@ const programEnglish = {
   "根据现有基准和前序指标选择下一组参数。":"Using the baseline and prior metrics to choose the next parameters.",
   "找不到该批次。":"Batch not found.", "该批次已从实验列表移除。":"This batch was removed from the experiment list.",
   "请等待实验结束或停止运行后再删除。":"Wait for the experiment to finish or stop it before deleting.",
+  "批次驱动已中断，已保存的结果仍可用于继续实验。":"The batch driver stopped. You can continue with saved results.",
   "请在开始前或批次暂停时更换模型。":"Change models before starting the experiment or while the batch is paused.",
   "请在批次结束或停止后复跑。":"Finish or stop the batch before rerunning a round.",
   "当前批次结束或停止后才能追加轮次。":"Finish or stop the batch before adding rounds.",
@@ -91,6 +93,7 @@ function localizeProgramText(value) {
   if (!value || language !== "en") return value;
   if (Object.hasOwn(programEnglish,value)) return programEnglish[value];
   return value
+    .replace(/^当前条件只允许 (\d+) 个不同的整栋候选，无法安排 (\d+) 轮。$/, "This case allows $1 distinct whole-building trials. Requested $2 rounds.")
     .replace(/^读取第 (\d+) 轮的结果分析$/, "Load round $1 analysis")
     .replace(/^第 (\d+) 轮结果分析$/, "Round $1 analysis")
     .replace(/^复跑第 (\d+) 轮方案$/, "Rerun round $1")
@@ -182,6 +185,7 @@ function resetSelection(id) {
   if (id) localStorage.setItem("autoresearch.batch", id);
   else localStorage.removeItem("autoresearch.batch");
   current = undefined;
+  $("loading").hidden = !id;
   roundsSelected = undefined;
   reportZone = "";
   annualReportZone = "";
@@ -211,11 +215,18 @@ async function refresh() {
         render();
       }
     }
-    showError("boot");
-    if (!selected) { current = undefined; render(); return; }
+    if (!selected) {
+      showError("boot");
+      $("loading").hidden = true;
+      current = undefined;
+      render();
+      return;
+    }
     const requested = selected;
-    const detail = await api(`/api/batches/${requested}`);
+    const detail = await api(`/api/batches/${requested}?view=workbench`);
     if (requested !== selected) return;
+    showError("boot");
+    $("loading").hidden = true;
     const key = JSON.stringify(detail);
     if (key !== cache) {
       current = detail;
@@ -223,7 +234,10 @@ async function refresh() {
       render();
     }
   } catch(error) {
-    showError("boot",error.message);
+    if (selected === selectedAtStart) {
+      $("loading").hidden = true;
+      showError("boot",error.message);
+    }
   } finally {
     refreshInFlight = false;
     if (selected && !current && selected !== selectedAtStart) refresh();
@@ -265,6 +279,7 @@ function experimentAction({state, live, driver_active, remaining_strategies}) {
 }
 
 function render() {
+  $("usage-link").href = current ? `/usage?batch=${encodeURIComponent(current.state.study_id)}` : "/usage";
   $("dashboard").hidden = !current;
   $("empty").hidden = Boolean(current || selected);
   if (!current) return;
@@ -272,9 +287,10 @@ function render() {
   connectActivity(state.study_id);
   const config = contract.case;
   const outage = state.kind === "outage";
-  $("batch-id").textContent = state.study_id;
   $("title").textContent = titleFor(current);
-  $("batch-id").hidden = state.study_id === $("title").textContent;
+  $("title").title = state.study_id;
+  $("batch-description").textContent = state.description || "";
+  $("batch-description").hidden = !state.description;
   $("batch-status").replaceWith(Object.assign(pill(state.status), {id:"batch-status"}));
   showError("batch-error",localizeProgramText(state.error));
   const baseline = state.baseline_status;
@@ -287,7 +303,17 @@ function render() {
   actionButton.classList.toggle("danger",action.action === "stop");
   actionButton.classList.toggle("primary",action.action !== "stop");
   $("prepare").hidden = !outage || !requiresPreparation || current.driver_active || state.status === "stopping";
-  $("change-planner").disabled = !outage || !["ready","paused"].includes(state.status) || current.driver_active;
+  const panel = $("research-evidence");
+  panel.hidden = !outage || !config.zones?.length || Boolean(config.annual) || baseline !== "ready";
+  if (panel.dataset.study !== state.study_id) {
+    $("evidence-note").replaceChildren();
+    panel.dataset.study = state.study_id;
+  }
+  const matrixActive = ["queued", "running", "stopping"].includes(current.matrix?.status);
+  if (matrixActive) actionButton.disabled = true;
+  $("archive-episodes").disabled = state.status !== "completed" || current.driver_active || matrixActive;
+  renderMatrix(state,contract,current.matrix,matrixActive);
+  $("change-planner").disabled = !outage || Boolean(config.manual_order?.length) || !["ready","paused"].includes(state.status) || current.driver_active;
   const duration = config.outage_hours || 24;
   const length = duration === 168 ? t("断电 7 天","7-day outage") : t(`断电 ${duration} 小时`,`${duration} h outage`);
   const scenario = outage ? `${length} · ${config.outage_date} ${config.start_hour}:00` : config.scenario;
@@ -326,7 +352,7 @@ function renderActivityStatus() {
   const {state,live,contract} = current;
   const planner = state.planner || contract.planner;
   const running = ["queued","preparing","running"].includes(live?.status);
-  const phase = ["paused","cancelled","failed","stopping"].includes(state.status) ? status(state.status) :
+  const phase = ["paused","cancelled","failed","stopping","interrupted"].includes(state.status) ? status(state.status) :
     (running && phaseLabel(live.phase)) || phaseLabel(state.phase) || status(state.status);
   const round = Math.max(latestActivityRound,state.rounds.at(-1)?.round || 1);
   const ready = state.baseline_status === "ready" && state.status === "ready";
@@ -559,6 +585,7 @@ function renderOutageCurve(step) {
   $("curve-plot").hidden = !values;
   const message = $("curve-message");
   message.hidden = Boolean(values);
+  message.classList.toggle("loading-label", Boolean(!values && baseline && state.baseline.metrics_record && !curveRequest?.error));
   message.textContent = baseline && state.baseline.metrics_record
     ? localizeProgramText(curveRequest?.error) || t("正在读取仿真曲线…","Loading simulation curves…")
     : t("断电基准完成后显示曲线。","The curve will appear after the outage baseline is complete.");
@@ -727,6 +754,18 @@ function renderRoundReport() {
   } else if (typeof shgc === "number") {
     strategy.append(el("strong",`${step ? "" : t("首轮假设 · ","First-round hypothesis · ")}${target || t("外窗玻璃","Exterior glazing")} · SHGC ${format(shgc)}`));
   }
+  if (plan?.test) {
+    const v = plan.verification_result;
+    const forecast = plan.test.expected_delta;
+    const proof = [t("预登记检验 · 断电综合分高于基准","Registered test · Outage score above baseline")];
+    if (Number.isFinite(forecast)) proof.push(t("预测","Predicted")+" "+delta(forecast));
+    if (v) {
+      proof.push(t("实测","Observed")+" "+delta(v.delta));
+      if (Number.isFinite(v.prediction_error)) proof.push(t("误差","Error")+" "+delta(v.prediction_error));
+      proof.push(t(`${v.regressions} 项退步`,`${v.regressions} regressions`));
+    }
+    strategy.append(el("p", proof.join(" · "), "test-result"));
+  }
   if (plan?.hypothesis) strategy.append(markdownBlock(plan.hypothesis));
   if (plan?.reason) strategy.append(markdownBlock(plan.reason));
   if (!plan?.reason && !plan?.measure_type && typeof shgc !== "number") {
@@ -756,6 +795,7 @@ const activities = [];
 const streamedKinds = new Set(["reasoning","summary","answer_delta"]);
 const activityClock = new Intl.DateTimeFormat("zh-CN",{timeZone:"Asia/Shanghai",hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:false});
 let activitySource, activityBatch, activityPaint;
+let preparingBaseline = false;
 let queuedActivity = [], latestActivityRound = 1, activityRound = 1, paintedEntries = 0;
 let activeSection, activeStep, activeEvent, openTrail = [];
 const eventContent = new WeakMap();
@@ -910,7 +950,11 @@ function flushActivity() {
     const historical = event.kind === "plan" || event.kind === "observe" ? /^第 (\d+) 轮/.exec(event.title) : null;
     activityRound = event.round ?? (historical ? Number(historical[1]) : activityRound);
     latestActivityRound = Math.max(latestActivityRound,activityRound);
-    const section = baselineStages.has(event.stage) || baselineTitles.has(event.title) ? 0 : activityRound;
+    // Stop/pause events can carry stage "queued" even while preparing the baseline.
+    if (event.kind === "status" && event.status === "running") preparingBaseline = false;
+    if (event.kind === "status" && event.status === "preparing") preparingBaseline = true;
+    const section = preparingBaseline || baselineStages.has(event.stage) || baselineTitles.has(event.title) ? 0 : activityRound;
+    if (event.kind === "status" && ["ready","paused","cancelled","failed"].includes(event.status)) preparingBaseline = false;
     const last = activities.at(-1);
     if (last && streamedKinds.has(event.kind) && last.kind === event.kind && last.title === event.title &&
         last.section === section && last.request_id === event.request_id && last.stream === event.stream) last.text += event.text;
@@ -930,6 +974,7 @@ function connectActivity(id) {
   if (activityPaint !== undefined) cancelAnimationFrame(activityPaint);
   activitySource = activityPaint = undefined;
   activityBatch = id;
+  preparingBaseline = false;
   activityRound = latestActivityRound = 1;
   activities.length = 0;
   paintedEntries = 0;
@@ -1070,6 +1115,7 @@ async function loadTargets() {
              weather.find(item=>item.id.startsWith(`annual/${model.model_id}/`))?.id);
   field("outage_date").value = model.model_id.startsWith("taoyuan") ? "2026-08-09" : model.model_id.startsWith("liyuan") ? "2023-07-26" : "";
   $("zone-options").replaceChildren();
+  $("zone-count").classList.add("loading-label");
   $("zone-count").textContent = t("正在读取模型热区…","Loading model zones…");
   $("zone-filter").value = "";
   $("create-submit").disabled = true;
@@ -1077,6 +1123,8 @@ async function loadTargets() {
     const query = new URLSearchParams({model_id:model.model_id, revision:model.revision});
     const data = await api(`/api/targets?${query}`);
     if (request !== modelRequest) return;
+    $("manual-options").replaceChildren(...(data.options || []).map(({id,parameter:p}) =>
+      el("p", id + " · " + p.name + " " + p.value + (p.unit === "1" ? "" : " " + p.unit))));
     const preferred = data.zones.find(zone=>zone === "TZ_F05_B518" || zone === "TZ_F09_R03");
     const sorted = preferred ? [preferred, ...data.zones.filter(zone=>zone !== preferred)] : data.zones;
     $("bedroom-options").replaceChildren();
@@ -1084,26 +1132,58 @@ async function loadTargets() {
     selectedZonesChanged();
     $("create-submit").disabled = !data.zones.length;
     formError(data.zones.length ? null : new Error(t("该模型中没有可用的评价热区。","This model has no available evaluation zones.")));
-  } catch(error) {if (request === modelRequest) formError(error);}
+  } catch(error) {
+    if (request === modelRequest) {
+      $("zone-count").textContent = "";
+      formError(error);
+    }
+  } finally {
+    if (request === modelRequest) $("zone-count").classList.remove("loading-label");
+  }
 }
 
-async function openCreate() {
+async function openCreate(seed=null) {
+  field("memory_keys").value = seed?.key || "";
+  field("manual_order").value = "";
+  field("memory_keys").closest("details").open = Boolean(seed);
+  const c = seed?.case;
+  if (seed) {
+    field("feedback").value = "full";
+    syncSelect(field("feedback"));
+    field("max_rounds").value = "1";
+  }
   formError(null);
   $("create-submit").disabled = true;
   showMetricOptions();
+  field("description").value = "";
   $("create-dialog").showModal();
   try {
     const view = await getOptions();
+    const pinned = c && view.models.find(m=>m.model_id===c.model_id && m.revision===c.revision);
+    if (seed && !pinned) throw new Error(t("找不到来源模型版本。","Source model revision is unavailable."));
     setOptions(field("baseline"),view.models.map(row=>[row.id,`${row.title} · ${row.revision}`]),
-               view.models.findLast(row=>row.model_id.startsWith("taoyuan"))?.id);
+               pinned?.id || view.models.findLast(row=>row.model_id.startsWith("taoyuan"))?.id);
     setOptions(field("planner"),[["reference",referenceStrategy()],...view.planners.map((m,i)=>[String(i),`${m.model} · ${m.profile}`])]);
-    field("resilience_index").value = "SET";
-    const existing = checked("annual_group");
+    field("resilience_index").value = c?.resilience_index || "SET";
+    const existing = seed ? [] : checked("annual_group");
     $("annual-groups").replaceChildren(...Object.entries(view.annual_groups)
       .map(([key,label])=>checkbox("annual_group",key,t(label,annualGroupLabels[key] || label),existing.includes(key))));
     updateAnnual();
     if (!view.models.length) formError(new Error(t("没有可用的 OpenStudio 基准与 EPW 天气。","No OpenStudio baselines with EPW weather are available.")));
     await loadTargets();
+    if (seed && $("create-dialog").open && field("memory_keys").value===seed.key) {
+      for (const name of ["weather_id","start_hour","outage_hours"]) {
+        field(name).value = String(c[name] ?? (name==="outage_hours"?24:"00"));
+        syncSelect(field(name));
+      }
+      field("outage_date").value = c.outage_date;
+      for (const zone of form.querySelectorAll('input[name="zone"]')) zone.checked=c.zones.includes(zone.value);
+      selectedZonesChanged();
+      if (checked("zone").length!==c.zones.length || !field("weather_id").value) {
+        $("create-submit").disabled=true;
+        formError(new Error(t("来源气象或热区已变更。","The source weather or zone set changed.")));
+      }
+    }
   } catch(error) {formError(error);}
 }
 
@@ -1118,9 +1198,12 @@ form.onsubmit = async (event) => {
   try {
     const zones = checked("zone");
     if (!zones.length) throw new Error(t("请选择至少一个评价热区。","Select at least one evaluation zone."));
-    const payload = {model_id:model.model_id,revision:model.revision,weather_id:field("weather_id").value,
+    const payload = {description:field("description").value.trim(),model_id:model.model_id,revision:model.revision,weather_id:field("weather_id").value,
                      outage_date:field("outage_date").value,start_hour:field("start_hour").value,
                      outage_hours:Number(field("outage_hours").value),zones,
+                     feedback:field("feedback").value, planner_failure:field("planner_failure").value,
+                     memory_keys:field("memory_keys").value.trim().split(/\s+/).filter(Boolean),
+                     manual_order:field("manual_order").value.trim().split(/\s+/).filter(Boolean),
                      max_rounds:Number(field("max_rounds").value),resilience_index:field("resilience_index").value,
                      report_metrics:checked("report_metric"),
                      policy:modelOption?"model":"reference",...modelOption,annual:makeAnnualSettings()};
@@ -1170,15 +1253,18 @@ function managementRow(batch) {
     deleteDialog.returnValue = "cancel";
     deleteDialog.showModal();
   };
+  if (batch.description) title.append(el("small",batch.description,"batch-description"));
   return append(el("li"),title,button);
 }
 
 async function loadManagement() {
   showError("manage-feedback");
+  $("manage-list").replaceChildren(el("li",t("正在加载批次…","Loading batches…"),"loading-label"));
   try {
     const {batches} = await api("/api/batches?include_deleted=1");
     $("manage-list").replaceChildren(...(batches.length ? batches.map(managementRow) : [el("li",t("暂无实验批次。","No research batches yet."),"empty-copy")]));
   } catch(error) {
+    $("manage-list").replaceChildren();
     showError("manage-feedback",error.message);
   }
 }
@@ -1257,7 +1343,7 @@ $("experiment-action").onclick = event => {
   }
   extendForm.dataset.batch = selected;
   const field = extendForm.elements.namedItem("rounds");
-  field.max = Math.min(8,current.remaining_strategies);
+  field.max = current.remaining_strategies;
   field.value = "1";
   $("extend-context").textContent = t(`「${titleFor(current)}」本次可追加 1–${field.max} 轮，已完成的轮次和基线会保留。`,
     `Add 1–${field.max} rounds to “${titleFor(current)}”. Completed rounds and the baseline will be kept.`);
@@ -1357,4 +1443,97 @@ $("language-toggle").onclick = () => {
   refresh();
 };
 refresh();
-setInterval(refresh,1600);
+// Keep SSE connected, but skip expensive report polling while the tab is hidden.
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+setInterval(() => { if (!document.hidden) refresh(); },1600);
+
+$("archive-episodes").onclick = async () => {
+  const id = selected, note = $("evidence-note");
+  note.textContent = t("正在审计批次…","Checking study…");
+  try {
+    const {key} = await api(`/api/batches/${id}/memory`,{confirm:id});
+    if (selected === id) note.textContent = t("新建批次时可填入此记忆哈希 ","Use this hash in a new batch ") + key;
+  } catch (error) { if (selected === id) note.textContent = error.message; }
+};
+$("read-confirmation").onclick = async () => {
+  const id = selected, note = $("evidence-note");
+  note.textContent = t("正在核验 IDF 和 SQL…","Checking IDF and SQL…");
+  try {
+    const data = await api(`/api/batches/${id}/confirmation`);
+    if (selected !== id) return;
+    note.replaceChildren(el("p",t(
+      `最近完成 · ${data.criterion} · 初筛 ${data.screened} 组（复用 ${data.screened_reused}） · 以下为 1 分钟复核（复用 ${data.confirmed_reused}）`,
+      `Latest · ${data.criterion} · ${data.screened} screened (${data.screened_reused} reused) · 1 min confirmation (${data.confirmed_reused} reused)`)));
+    const base = data.rows.find(row => !row.parameters.length);
+    for (const row of data.rows) {
+      const name = row.parameters.map(p=>p.unit === "m" ? format(p.value*1000, "mm") : "SHGC "+format(p.value)).join(" + ") || t("基准","Baseline");
+      const score = key => format(row.scores[key]) + (row === base ? "" : " ("+delta(row.scores[key]-base.scores[key])+")");
+      note.append(el("p",`${name} · HI ${score("HI")} · SET ${score("SET")} · ${t("最高室温","Peak air")} ${format(row.air_peak_c)} °C`));
+    }
+    note.append(el("p",data.path));
+  } catch (error) { if (id === selected) note.textContent = error.message; }
+};
+
+function renderMatrix(state,contract,job,active) {
+  const panel = $("matrix-panel"), list = $("matrix-options");
+  const kinds = ["window_glazing","roof_insulation"];
+  const options = (contract.candidates || []).filter(c=>kinds.includes(c.type));
+  panel.hidden = state.status !== "completed" || contract.case.feedback === "masked" ||
+    !kinds.every(kind=>options.some(c=>c.type===kind));
+  $("read-confirmation").disabled = active;
+  if (panel.hidden) return;
+  const key = [state.study_id,job?.job_id,document.documentElement.lang].join("/");
+  if (panel.dataset.key !== key) {
+    panel.dataset.key = key;
+    list.replaceChildren();
+    for (const kind of kinds) {
+      const group = el("fieldset");
+      group.append(el("legend",kind === kinds[0] ? t("全楼外窗 SHGC","All windows · SHGC") : t("全楼屋面保温","All roofs · insulation")));
+      for (const c of options.filter(c=>c.type===kind)) {
+        const p = c.parameter, label = p.unit==="m" ? format(p.value*1000,"mm") : format(p.value);
+        group.append(checkbox("matrix-value",c.id,label,job?.ids.includes(c.id) || false));
+      }
+      list.append(group);
+    }
+  }
+  if (active) panel.open = true;
+  for (const input of list.querySelectorAll("input")) input.disabled = active;
+  const selectedIds = () => [...list.querySelectorAll("input:checked")].map(c=>c.value);
+  const update = () => {
+    const ids = selectedIds();
+    const [a,b] = kinds.map(kind=>options.filter(c=>c.type===kind && ids.includes(c.id)).length);
+    const count = (a+1)*(b+1);
+    $("matrix-count").textContent = t(`${count} 组初筛，含基准 · 4 组原步长复核`,`${count} screening cases including baseline · 4 confirmations`);
+    $("matrix-submit").disabled = active || !a || !b;
+  };
+  list.onchange = update;
+  update();
+  $("matrix-resume").hidden = !["interrupted","failed","cancelled"].includes(job?.status);
+  $("matrix-stop").hidden = !active || job?.status === "stopping";
+  const phase = job?.phase === "confirming" ? t("1 分钟复核","1 min confirmation") : t("10 分钟筛选","10 min screening");
+  $("matrix-status").textContent = job ? [status(job.status),active && phase,job.error].filter(Boolean).join(" · ") : "";
+  const send = async payload => {
+    const id = state.study_id;
+    try {
+      await api(`/api/batches/${id}/matrix`,payload);
+      if (selected === id) {
+        $("evidence-note").replaceChildren();
+        refresh();
+      }
+    } catch(error) { if (selected === id) $("evidence-note").textContent = error.message; }
+  };
+  $("matrix-submit").onclick = () => send({ids:selectedIds()});
+  $("matrix-resume").onclick = () => send({resume:job.job_id});
+  $("matrix-stop").onclick = () => send({stop:job.job_id});
+  if (job?.status === "completed" && panel.dataset.report !== key) {
+    panel.dataset.report = key;
+    $("read-confirmation").click();
+  }
+}
+
+installContext({api, t, el, selected:()=>selected, navigate:(id,round)=>{
+  choose(id);
+  roundsSelected = round;
+}, transfer:async (key,conditions)=>{
+  await openCreate({key,case:conditions});
+}});

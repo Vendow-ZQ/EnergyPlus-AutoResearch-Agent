@@ -80,7 +80,7 @@ def candidate_lock(candidate: Path, *, blocking: bool = True):
     descriptor = os.open(candidate / ".lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     with os.fdopen(descriptor, "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX if blocking else fcntl.LOCK_EX | fcntl.LOCK_NB)
-        yield
+        yield lock
 
 
 def read_text(path: Path) -> str:

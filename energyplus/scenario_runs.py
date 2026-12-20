@@ -3,18 +3,19 @@
 import calendar
 import csv
 import json
+import re
 import shutil
 from datetime import date, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
 
 from ..events import EXPERIMENT_SUBMITTED
+from .openstudio import resolve_openstudio
 from ..experiment_hooks import wake_experiment_listeners
-from ..metrics.energyplus_sql import full_year, open_outputs, output_series
+from ..metrics.energyplus_sql import full_year, open_outputs, output_series, output_series_many
 from ..workspace import atomic_text, candidate_lock, candidate_path, display_path, fingerprint, tree_digest
 from .candidates import copy_model_tree, create_model_candidate, open_candidate
 from .catalog import ModelError, get_model, read_json
-from .openstudio import resolve_openstudio
 from .inspection import read_input
 from .run_results import ANNUAL_TIMESTEPS_PER_HOUR, DEFAULT_OUTAGE_HOURS, OUTAGE_LENGTHS, outage_window
 from .run_state import experiment_folder, experiment_status
@@ -148,7 +149,7 @@ def audit_cooling_proxies(connection, zones: set[str], t0: datetime, t1: datetim
 
 def audit_simulation(simulation: Path, spec: dict) -> dict:
     end = (simulation / "eplusout.end").read_text()
-    if "0 Severe Errors" not in end:
+    if not re.search(r"(?<!\d)0 Severe Errors", end):
         raise ModelError("EnergyPlus reported severe errors. Check eplusout.err.")
     path = simulation / "eplusout.sql"
     with open_outputs(path) as connection:
@@ -165,12 +166,15 @@ def audit_simulation(simulation: Path, spec: dict) -> dict:
 
         t0, t1, t2 = outage_window(spec)
         window = (t0 - timedelta(days=LEAD_IN_DAYS), t2)
-        times, availability, interval = output_series(connection, "Schedule Value", "BASELINE GRID AVAILABLE", "", window=window)
+        grid = ("Schedule Value", "BASELINE GRID AVAILABLE", "")
+        meter = ("Electricity:Facility", "", "J")
+        readings = output_series_many(connection, [grid, meter], window=window)
+        times, availability, interval = readings[grid]
         outage = spec["scenario"] == "outage"
         expected = [0 if outage and t0 <= stamp < t1 else 1 for stamp in times]
         if availability != expected:
             raise ModelError("The simulated grid-control schedule does not match the event and recovery windows.")
-        power_times, electricity, _ = output_series(connection, "Electricity:Facility", "", "J", window=window)
+        power_times, electricity, _ = readings[meter]
         if power_times != times:
             raise ModelError("Facility electricity and the grid-control schedule use different intervals.")
         maximum = max(abs(value) for stamp, value in zip(times, electricity, strict=True) if t0 <= stamp < t1)

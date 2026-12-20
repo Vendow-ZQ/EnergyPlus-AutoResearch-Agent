@@ -1,6 +1,7 @@
 """Local browser interface to the Agent's persisted research batches."""
 
 import json
+from functools import lru_cache
 import re
 from shutil import rmtree
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -16,6 +17,10 @@ from ..energyplus.scenario_runs import ACTIVE, run_scenario
 from ..llm.config import list_chat_models
 from ..metrics.retrofit_evaluation import annual_deltas
 from ..research.activity import activity_after
+from ..research.compare_fidelity import latest_confirmed
+from ..research.memory import archive
+from ..research import matrix_job
+from ..research.retrofit_options import frozen_options
 from ..research.application import active_glazing_job, study_status
 from ..research.outage_catalog import ANNUAL_GROUPS, METRICS, annual_inventory, inventory, selectable_zones
 from ..research.outage_curve import batch_outage_curve
@@ -27,12 +32,39 @@ from ..workspace import candidate_lock
 
 
 STATIC = Path(__file__).with_name("web_static")
-ROUTE = re.compile(r"/api/batches/([A-Za-z0-9][A-Za-z0-9_.-]{0,127})(?:/(stop|resume|extend|replay|prepare|planner|activity|delete|outage-curve))?")
+ROUTE = re.compile(r"/api/batches/([A-Za-z0-9][A-Za-z0-9_.-]{0,127})(?:/(stop|resume|extend|replay|prepare|planner|activity|delete|outage-curve|memory|confirmation|matrix))?")
 ASSETS = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
+          "/context.js": ("context.js", "text/javascript"),
+          "/context.css": ("context.css", "text/css"),
           "/select.js": ("select.js", "text/javascript"),
           "/outage_chart.js": ("outage_chart.js", "text/javascript"),
+          "/usage.css": ("usage.css", "text/css"),
           "/style.css": ("style.css", "text/css"),
           "/markdown-it-15.0.3.mjs": ("markdown-it-15.0.3.mjs", "text/javascript")}
+
+
+def driver_locked(folder: Path) -> bool:
+    try:
+        with candidate_lock(folder, blocking=False):
+            return False
+    except BlockingIOError:
+        return True
+
+
+def show_interruption(state, driver_active, live):
+    # Do not rewrite the ledger. A detached EnergyPlus worker can outlive its driver.
+    if (state["status"] in {"running", "preparing"} and not driver_active
+            and (live or {}).get("status") not in ACTIVE):
+        state.update(status="interrupted", error="批次驱动已中断，已保存的结果仍可用于继续实验。")
+
+
+@lru_cache(maxsize=128)
+def batch_summary(path, inode, size, modified, changed):
+    """Cache lightweight metadata only. Recheck worker liveness on every active poll."""
+    data = read_json(path)
+    return {"id": data["study_id"], "title": data.get("title", data["study_id"]),
+            "description": data.get("description", ""), "kind": data.get("kind", "glazing"),
+            "status": data["status"], "created_at": data.get("created_at", "")}
 
 
 def batches(*, include_deleted=False) -> list[dict]:
@@ -44,10 +76,13 @@ def batches(*, include_deleted=False) -> list[dict]:
         if deleted and not include_deleted:
             continue
         try:
-            data = read_json(path)
-            items.append({"id": data["study_id"], "title": data.get("title", data["study_id"]),
-                          "kind": data.get("kind", "glazing"), "status": data["status"],
-                          "created_at": data.get("created_at", ""), "deleted": deleted})
+            stat = path.stat()
+            summary = batch_summary(path, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+            if summary["kind"] == "outage" and summary["status"] in {"running", "preparing"} and not driver_locked(path.parent):
+                data = read_json(path)
+                show_interruption(data, False, outage_job(data))
+                summary = {**summary, "status": data["status"]}
+            items.append({**summary, "deleted": deleted})
         except (ValueError, KeyError, OSError):
             continue
     return sorted(items, key=lambda row: (row["created_at"], row["id"]), reverse=True)
@@ -147,18 +182,46 @@ def batch_view(study_id: str) -> dict:
         state = study_status(study_id)
         live = state.get("active_experiment")
     elif state["status"] not in FINAL:
-        try:
-            with candidate_lock(folder, blocking=False):
-                pass
-        except BlockingIOError:
-            driver_active = True
+        driver_active = driver_locked(folder)
         live = outage_job(state)
+        show_interruption(state, driver_active, live)
         if (folder / ".stop").is_file():
             state["status"] = "stopping"
     return {"state": state, "contract": contract, "live": live, "files": batch_files(folder, contract),
-            "initial_report": initial_report(state, contract),
+            "initial_report": initial_report(state, contract), "matrix": matrix_job.current_job(study_id),
             "driver_active": driver_active, "remaining_strategies": remaining_strategies(contract, state)
             if state.get("kind") == "outage" else 0}
+
+
+def workbench_projection(view):
+    """Drop replicated object lists and receipts only from the opt-in UI response."""
+    if view["contract"].get("measure_scope") != "whole_building":
+        return view
+    def option(item):
+        return {k:item[k] for k in ("id","type","labels","parameter") if k in item} | {
+            "target": {k:v for k,v in item.get("target",{}).items()
+                       if k in {"name","zone","count","represented_count"}}}
+
+    def project(row):
+        result = dict(row)
+        if row.get("candidate"):
+            result["candidate"] = option(row["candidate"])
+        if row.get("build") and row.get("candidate",{}).get("labels"):
+            result["build"] = {"candidate_record": row["build"].get("candidate_record")}
+        if row.get("submitted_input"):
+            result["submitted_input"] = {"actual_idf": {k:v for k,v in row["submitted_input"].get("actual_idf",{}).items()
+                                                        if k in {"value","target_count","construction"}}}
+        if row.get("annual"):
+            result["annual"] = {k:v for k,v in row["annual"].items() if k not in {"build","submitted_input"}}
+        return result
+
+    state, contract = dict(view["state"]), dict(view["contract"])
+    contract["candidates"] = [option(o) for o in contract.get("candidates",[])]
+    state["rounds"] = [project(r) for r in state["rounds"]]
+    for k in ("pending_hypothesis", "next_hypothesis"):
+        if state.get(k):
+            state[k] = project(state[k])
+    return dict(view, state=state, contract=contract)
 
 
 def start_driver(study_id: str, *, prepare_only=False) -> None:
@@ -223,6 +286,22 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             if url.path in ASSETS:
                 name, mime = ASSETS[url.path]
                 return self.respond(200, (STATIC / name).read_bytes(), mime)
+            if url.path in ("/usage", "/api/usage"):
+                from ..research.usage import batch_snapshot
+                from .usage_board import render_batches
+                data = batch_snapshot()
+                for item in data["studies"]:
+                    if item["status"] in {"running", "preparing"} and not driver_locked(study_path(item["study"])):
+                        item["status"] = "interrupted"
+                if url.path == "/usage":
+                    return self.respond(200, render_batches(data, parse_qs(url.query).get("batch", [None])[0]).encode(), "text/html")
+                return self.reply(200, data)
+            if url.path == "/api/replications":
+                from ..research.replication import replications
+                return self.reply(200, replications())
+            if url.path == "/api/context":
+                from ..research.evidence import ledger
+                return self.reply(200, ledger())
             if url.path == "/api/options":
                 models, weather = inventory()
                 return self.reply(200, {"models": models, "weather": [data for _, data in weather.values()],
@@ -232,13 +311,20 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             if url.path == "/api/targets":
                 values = parse_qs(url.query)
                 model = get_model(values.get("model_id", [None])[0], values.get("revision", [None])[0])
-                return self.reply(200, {"zones": selectable_zones(model)})
+                options = [{"id": o["id"], "parameter": o["parameter"]} for o in frozen_options(model)]
+                return self.reply(200, {"zones": selectable_zones(model), "options": options})
             if url.path == "/api/batches":
                 include_deleted = parse_qs(url.query).get("include_deleted") == ["1"]
                 return self.reply(200, {"batches": batches(include_deleted=include_deleted)})
             if match := ROUTE.fullmatch(url.path):
                 if match[2] is None:
-                    return self.reply(200, batch_view(match[1]))
+                    view = batch_view(match[1])
+                    if parse_qs(url.query).get("view") == ["workbench"]:
+                        view = workbench_projection(view)
+                    return self.reply(200, view)
+                if match[2] == "confirmation":
+                    require_visible_study(study_path(match[1]))
+                    return self.reply(200, latest_confirmed(match[1]))
                 if match[2] == "activity":
                     return self.stream_activity(study_path(match[1]))
                 if match[2] == "outage-curve":
@@ -268,8 +354,21 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                 identity = create_batch(payload)
                 start_driver(identity, prepare_only=True)
                 return self.reply(201, {"id": identity})
-            if (match := ROUTE.fullmatch(self.path)) and match[2] not in {None, "activity", "outage-curve"}:
+            if (match := ROUTE.fullmatch(self.path)) and match[2] not in {None, "activity", "outage-curve", "confirmation"}:
                 identity, action = match.groups()
+                if action == "matrix":
+                    require_visible_study(study_path(identity))
+                    if set(payload) == {"stop"}:
+                        matrix_job.stop(identity, payload["stop"])
+                        return self.reply(202, {"id": identity})
+                    try:
+                        return self.reply(202, {"job_id": matrix_job.submit(identity, payload)})
+                    except BlockingIOError:
+                        return self.reply(409, {"error": "批次已有任务运行中。"})
+                if action == "memory":
+                    if payload != {"confirm": identity}:
+                        raise ModelError("请明确指定要归档的批次。")
+                    return self.reply(200, {"key": archive(identity)})
                 if action == "delete":
                     if payload != {"confirm": identity}:
                         raise ModelError("请确认要永久删除的批次。")

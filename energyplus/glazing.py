@@ -1,5 +1,6 @@
 """Set and verify window glazing in OpenStudio and translated inputs."""
 
+from collections import Counter
 from pathlib import Path
 
 from .building_scope import building_options, describe_group, grouped, require_coverage
@@ -115,9 +116,13 @@ def building_windows(model):
     return windows
 
 
+def member_baseline(row):
+    return row["glazing"]["shgc"]
+
+
 def whole_building_options(model):
     yield from building_options("window_glazing", "全楼外窗", building_windows(model), "shgc",
-                                (i / 20 for i in range(4, 13)), lambda row: row["glazing"]["shgc"], "1")
+                                (i / 20 for i in range(4, 13)), member_baseline, "1")
 
 
 def study_options(model, windows, zones):
@@ -166,6 +171,15 @@ def apply(seed, operations):
     return edit_seed(seed, "set_window_glazing.rb", operations)
 
 
+def _glazing_values(binding):
+    layers = binding.get("materials", [])
+    if len(layers) != 1 or layers[0]["type"].removeprefix("OS:") != "WindowMaterial:SimpleGlazingSystem":
+        raise ModelError("Expected one SimpleGlazing layer.")
+    fields = layers[0]["properties"]
+    return {"u_factor": fields["ufactor"], "shgc": fields["solarheatgaincoefficient"],
+            "visible_transmittance": fields.get("visibletransmittance")}
+
+
 def verify(before, after, operations, receipt):
     original, modified = surface_bindings(before), surface_bindings(after)
     target_kind = "OS:SubSurface" if after.suffix.casefold() == ".osm" else "FenestrationSurface:Detailed"
@@ -177,17 +191,17 @@ def verify(before, after, operations, receipt):
         for path in (before, after):
             if {obj["name"] for obj in exterior_windows(path)} != {name for _, name in keys}:
                 raise ModelError("Window read-back does not cover the entire exterior window inventory.")
+    other_users = Counter(v["construction"] for k, v in original.items() if k not in keys and k[0] == target_kind)
     windows = []
     for window in receipt["windows"]:
         key = target_kind, window["window"]
         old, new = original.get(key, {}), modified.get(key, {})
         if (new.get("construction") != window["construction"] or len(new.get("materials", [])) != 1
                 or new["materials"][0]["name"] != window["glazing"]
-                or glazing_readback(before, window["window"]) != window["before"]
-                or glazing_readback(after, window["window"]) != window["after"]):
+                or _glazing_values(old) != window["before"]
+                or _glazing_values(new) != window["after"]):
             raise ModelError(f"Construction or glazing read-back mismatch for {window['window']}.")
-        shared = sum(k not in keys and k[0] == target_kind and v["construction"] == old.get("construction")
-                     for k, v in original.items())
+        shared = other_users[old.get("construction")]
         windows.append({**window, "previous_construction_users_unchanged": shared})
     unchanged_bindings(original, modified, keys)
     result = {"windows": windows, "value": windows[0]["after"]["shgc"]}

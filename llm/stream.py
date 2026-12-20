@@ -4,7 +4,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from openai import OpenAI
+from openai import APIError, OpenAI
+from httpx import HTTPError
 
 from ..events import EventSink
 
@@ -21,6 +22,16 @@ class ModelTurn:
     text: str
     calls: list[ToolRequest]
     continuation: list[dict[str, Any]]
+    usage: dict | None = None
+
+
+def token_usage(raw):
+    if raw is None:
+        return None
+    details = getattr(raw, "input_tokens_details", None) or getattr(raw, "prompt_tokens_details", None)
+    return {"input": getattr(raw, "input_tokens", getattr(raw, "prompt_tokens", None)),
+            "output": getattr(raw, "output_tokens", getattr(raw, "completion_tokens", None)),
+            "cached_input": getattr(details, "cached_tokens", None)}
 
 
 class StreamInterrupted(RuntimeError):
@@ -29,18 +40,22 @@ class StreamInterrupted(RuntimeError):
 
 def stream_chat_completion(
     client: OpenAI, model: str, messages: list[dict[str, Any]], emit: EventSink, *, tools: Sequence[dict[str, Any]],
-    tools_enabled: bool = True, on_open: Callable[[], None],
+    tools_enabled: bool = True, on_open: Callable[[], None], include_usage: bool = False,
 ) -> ModelTurn:
     options: dict[str, Any] = {"tools": [{"type": "function", "function": schema} for schema in tools]} if tools else {}
+    if include_usage:
+        options["stream_options"] = {"include_usage": True}
     if not tools_enabled:
         options["tool_choice"] = "none"
     text: list[str] = []
     reasoning_content: list[str] = []
     calls: dict[int, ToolRequest] = {}
-    finish_reason = None
+    usage = finish_reason = None
     with client.chat.completions.create(model=model, messages=messages, stream=True, **options) as stream:
         on_open()
-        for chunk in stream:
+        chunks = iter(stream)
+        for chunk in chunks:
+            usage = token_usage(getattr(chunk, "usage", None)) or usage
             if not chunk.choices:
                 continue
             choice = chunk.choices[0]
@@ -84,6 +99,14 @@ def stream_chat_completion(
             if finish_reason:
                 break
 
+        if include_usage and finish_reason and usage is None:
+            # Some compatible providers deliver counts in a final choices=[] event.
+            # A lost trailer must never cause a successful decision to be retried.
+            try:
+                trailer = next(chunks, None)
+                usage = token_usage(getattr(trailer, "usage", None))
+            except (HTTPError, APIError, ValueError):
+                pass
     if not finish_reason:
         raise StreamInterrupted("模型流在完成前断开。")
     if finish_reason in ("length", "content_filter"):
@@ -100,7 +123,7 @@ def stream_chat_completion(
         ]
         if reasoning_content:
             continuation["reasoning_content"] = "".join(reasoning_content)
-    return ModelTurn(answer, ordered, [continuation])
+    return ModelTurn(answer, ordered, [continuation], usage)
 
 
 def stream_responses(
@@ -146,4 +169,4 @@ def stream_responses(
                     for part in parts or []:
                         emit({"kind": kind, "text": part.text})
         continuation.append(item.model_dump(mode="json", exclude_none=True))
-    return ModelTurn(response.output_text, calls, continuation)
+    return ModelTurn(response.output_text, calls, continuation, token_usage(getattr(response, "usage", None)))

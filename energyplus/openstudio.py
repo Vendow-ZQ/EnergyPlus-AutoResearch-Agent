@@ -10,7 +10,6 @@ from ..workspace import AGENT_ROOT, command_environment
 from .catalog import ModelError, read_json
 
 
-
 def resolve_openstudio() -> Path:
     """Locate the OpenStudio CLI used to run or inspect simulations."""
     if requested := os.environ.get("OPENSTUDIO_CLI"):
@@ -28,7 +27,6 @@ def resolve_openstudio() -> Path:
         if candidate.is_file() and os.access(candidate, os.X_OK):
             return candidate.resolve()
     raise FileNotFoundError("OpenStudio CLI not found. Set OPENSTUDIO_CLI or add openstudio to PATH.")
-
 
 def read_osm(path: Path) -> dict:
     try:

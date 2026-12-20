@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title data-en="Research Workbench · AutoResearch">研究工作台 · AutoResearch</title>
   <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/context.css">
   <script type="module" src="/app.js"></script>
 </head>
 <body>
@@ -14,17 +15,26 @@
         <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
         <div><strong>AutoResearch</strong><small>ENERGYPLUS</small></div>
         <button id="language-toggle" type="button" lang="en" aria-label="Switch to English">English</button>
+        <button type="button" id="context-open" data-en="Research Context">研究积累</button>
+        <a id="usage-link" class="button-link" href="/usage" target="_blank" rel="noopener" lang="en">Time &amp; Tokens</a>
       </div>
       <div class="batch-controls">
         <button id="manage-batches" data-en="Manage Batches">管理批次</button>
         <button id="new-batch" type="button" class="primary" data-en="+ New Batch">＋ 新建批次</button>
       </div>
     </header>
-    <p id="boot" class="form-error" role="alert" data-en="Connecting to the local research service…">正在连接本地研究服务。</p>
+    <p id="boot" class="form-error" role="alert" hidden></p>
+    <div id="loading" role="status">
+      <span class="loading-label" data-en="Loading experiment…" >正在加载实验…</span>
+      <div class="skeleton" aria-hidden="true"><i></i><i></i><i></i></div>
+    </div>
     <section id="empty" class="empty-page" hidden><h1 data-en="No batches yet">暂无实验批次</h1><p data-en="Select New Batch to get started.">点击「新建批次」开始。</p></section>
     <section id="dashboard" aria-label="批次概览" data-en-aria-label="Batch overview" hidden>
       <header class="batch-header">
-        <div class="batch-identity"><div id="batch-id" class="batch-id"></div><div class="title-row"><h1 id="title"></h1><span id="batch-status" class="pill"></span></div></div>
+        <div class="batch-identity">
+          <div class="title-row"><h1 id="title"></h1><span id="batch-status" class="pill"></span></div>
+          <p id="batch-description" class="batch-description" lang="en" hidden></p>
+        </div>
         <div class="batch-controls">
           <button id="change-planner" disabled data-en="Change Model">更换模型</button>
           <button id="experiment-action" class="primary" disabled data-en="Start Experiment">开始实验</button>
@@ -37,14 +47,14 @@
       <div class="experiment-workspace">
         <section class="panel activity-panel" aria-labelledby="activity-title">
           <div class="panel-header activity-header">
-            <div><h2 id="activity-title" data-en="Live Activity">实验实况</h2><p id="activity-stage"></p></div>
+            <div><h2 id="activity-title"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5"/></svg><span data-en="Live Activity">实验实况</span></h2><p id="activity-stage"></p></div>
             <button id="jump-activity" class="jump-activity" disabled data-en="Jump to Latest ↓">跳到最新 ↓</button>
           </div>
           <div id="activities" class="activities" role="log" aria-live="off" aria-label="Agent ReAct 活动" data-en-aria-label="Agent ReAct activity" tabindex="0"></div>
         </section>
         <section class="panel round-panel" aria-labelledby="rounds-title">
           <div class="panel-header round-heading">
-            <div><h2 id="rounds-title" data-en="Findings">实验结论</h2><p id="round-context"></p></div>
+            <div><h2 id="rounds-title"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 20h18M6 15v-5m6 5V4m6 11V8"/></svg><span data-en="Findings">实验结论</span></h2><p id="round-context"></p></div>
             <div class="round-actions">
               <select id="report-round" aria-label="选择分析报告" data-en-aria-label="Select report"></select>
               <button id="replay-round" hidden data-en="Rerun Round…">复跑本轮…</button>
@@ -78,12 +88,40 @@
               <div id="annual-metrics"></div>
             </section>
             <div id="round-details"></div>
+            <section class="report-section" id="research-evidence" hidden>
+              <h3 data-en="Research evidence">研究证据</h3>
+              <details id="matrix-panel" hidden>
+                <summary data-en="Glazing and insulation search">玻璃与屋面组合搜索</summary>
+                <p data-en="Choose at least one value per measure. Reuse audited simulations and recompute from SQL.">两类各选至少一个值。按本批指数筛选，已核验的仿真从 SQL 复算。</p>
+                <div id="matrix-options"></div>
+                <p id="matrix-count"></p>
+                <button id="matrix-submit" data-en="Screen and confirm">筛选并复核</button>
+                <button id="matrix-stop" hidden data-en="Stop search">停止组合任务</button>
+                <button id="matrix-resume" hidden data-en="Resume search">恢复组合任务</button>
+                <p id="matrix-status" aria-live="polite"></p>
+              </details>
+              <button id="read-confirmation" data-en="Verify matrix results">核验组合实验</button>
+              <button id="archive-episodes" data-en="Archive memory">归档跨批记忆</button>
+              <div id="evidence-note" aria-live="polite"></div>
+            </section>
           </div>
         </section>
       </div>
     </section>
   </main>
 
+  <dialog id="context-dialog" aria-labelledby="context-title">
+    <header class="dialog-header">
+      <div><h2 id="context-title" data-en="Research Context">研究积累</h2>
+      <p data-en="Whole-building retrofits · audited outage simulations">全楼改造 · 经核验的断电仿真</p></div>
+      <form method="dialog"><button data-en="Close">关闭</button></form>
+    </header>
+    <nav class="context-tabs">
+      <button id="matched" data-en="Matched trials" aria-pressed="true">同条件实验</button>
+      <button id="replications" data-en="Cross-date checks" aria-pressed="false">跨日期验证</button>
+    </nav>
+    <div id="context-body" aria-live="polite"></div>
+  </dialog>
   <dialog id="manage-dialog" aria-labelledby="manage-title">
     <header class="dialog-header"><h2 id="manage-title" data-en="Manage Batches">管理批次</h2><button type="button" class="primary" id="manage-new" data-en="+ New Batch">＋ 新建批次</button></header>
     <div class="batch-management">
@@ -111,6 +149,9 @@
     <form id="create-form">
       <header class="dialog-header"><div><h2 id="create-title" data-en="New Research Batch">新建实验批次</h2><p data-en="Configure the baseline and evaluation scope.">设置基准条件与评价范围。</p></div><button type="button" class="icon-button" id="close-create" aria-label="关闭" data-en-aria-label="Close">×</button></header>
       <div class="form-body">
+        <label><span data-en="Description (optional, in English)">用途说明（可选，英文）</span>
+          <input name="description" maxlength="160" pattern="[^\p{Script=Han}]*" placeholder="e.g. Cross-batch transfer validation" autocomplete="off">
+        </label>
         <div class="fields"><label><span data-en="Baseline model">基准模型</span><select name="baseline" required></select></label><label><span data-en="Outage weather">断电实验天气</span><select name="weather_id" required></select></label></div>
         <fieldset>
           <legend data-en="Evaluation zones">评价热区</legend>
@@ -122,7 +163,7 @@
           <label><span data-en="Scenario">实验情景</span><select name="outage_hours"><option value="24" data-en="24 h outage">断电 24 小时</option><option value="48" data-en="48 h outage">断电 48 小时</option><option value="72" data-en="72 h outage">断电 72 小时</option><option value="168" data-en="7-day outage">断电 7 天</option></select></label>
           <label><span data-en="Outage date">断电日期</span><input name="outage_date" type="date" required></label>
           <label><span data-en="Outage start time">断电开始时间</span><select name="start_hour"><option value="00">00:00</option><option value="12">12:00</option></select></label>
-          <label><span data-en="Maximum rounds">最大实验轮数</span><input name="max_rounds" type="number" min="1" max="8" required value="2"></label>
+          <label><span data-en="Maximum rounds">最大实验轮数</span><input name="max_rounds" type="number" min="1" required value="2"></label>
         </div>
         <fieldset>
           <legend data-en="Thermal resilience metrics">热韧性指标</legend>
@@ -157,6 +198,16 @@
           </div>
         </fieldset>
         <label><span data-en="Experiment model">实验模型</span><select name="planner"><option value="reference" data-en="Reference strategy · Local rules">参考策略 · 本地规则</option></select></label>
+        <details class="advanced-settings">
+          <summary data-en="Advanced settings" >高级设置</summary>
+          <div class="fields">
+          <label><span data-en="Feedback">选案反馈</span><select name="feedback"><option value="full" data-en="Full">完整反馈</option><option value="masked" data-en="Hide prior outcomes">屏蔽前轮结果</option></select></label>
+          <label><span data-en="Planner failure">选案失败</span><select name="planner_failure"><option value="pause" data-en="Pause">暂停待恢复</option><option value="reference" data-en="Reference fallback">参考策略接管</option></select></label>
+          <label><span data-en="Memory hashes, optional">迁移记忆哈希 · 可选</span><input name="memory_keys" placeholder="默认隔离，多个用空格分隔" data-en-placeholder="Isolated by default"></label>
+          <details><summary data-en="Baseline options">基准候选 ID</summary><div id="manual-options"></div></details>
+          <label><span data-en="Pre-registered candidate IDs">人工顺序 · 可选</span><input name="manual_order" placeholder="参考模式，每轮一个 ID，用空格分隔" data-en-placeholder="Reference mode, space-separated IDs"></label>
+          </div>
+        </details>
         <p id="form-error" class="form-error" role="alert" hidden></p>
       </div>
       <footer class="dialog-footer"><button type="button" id="cancel-create" data-en="Cancel">取消</button><button type="submit" class="primary" id="create-submit" data-en="Create Batch">创建批次</button></footer>
@@ -168,7 +219,7 @@
   <dialog id="extend-dialog" aria-labelledby="extend-title">
     <form id="extend-form" class="stop-form">
       <h2 id="extend-title" data-en="Continue Experiment">继续实验</h2><p id="extend-context"></p>
-      <label><span data-en="Additional rounds">追加轮数</span><input name="rounds" type="number" min="1" max="8" value="1" required autofocus></label>
+      <label><span data-en="Additional rounds">追加轮数</span><input name="rounds" type="number" min="1" value="1" required autofocus></label>
       <p id="extend-error" class="form-error" role="alert" hidden></p>
       <footer class="dialog-footer"><button type="button" id="cancel-extend" data-en="Cancel">取消</button><button type="submit" class="primary" data-en="Run More Rounds">开始追加轮次</button></footer>
     </form>

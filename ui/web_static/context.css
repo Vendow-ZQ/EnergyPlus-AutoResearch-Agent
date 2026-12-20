@@ -1,0 +1,65 @@
+#context-open { min-height:var(--control); white-space:nowrap }
+#context-dialog { width:min(860px,calc(100% - 24px)); overflow:hidden }
+#context-dialog[open] { display:flex; flex-direction:column }
+#context-body { padding:20px; overflow:auto; font-variant-numeric:tabular-nums; overflow-wrap:anywhere }
+#context-body p,.context-metrics { margin-block:6px; font-size:13px }
+.context-scope { margin-block:14px; color:var(--muted) }
+.context-scope strong { color:var(--ink) }
+.context-threshold,.context-series header,.memory-row { display:flex; align-items:center; gap:10px; flex-wrap:wrap }
+.context-threshold { padding:10px 14px; background:var(--teal-bg); border-radius:var(--radius-sm); font-weight:600 }
+.context-threshold input { width:84px; padding:5px 8px }
+.context-note,.context-series header span,.observation summary,.memory-row p,.excluded { color:var(--muted); font-size:12px }
+.context-series,.context-next,.excluded { margin-top:20px; border-top:1px solid var(--line); padding-top:16px }
+.context-series header,.memory-row { justify-content:space-between }
+.context-series h3,.context-next h3 { font-size:16px }
+.dose-row { background:var(--soft); margin-top:6px; padding:10px 14px; border-radius:var(--radius-sm) }
+.dose-line { display:grid; align-items:center; grid-template-columns:90px 1fr 100px 90px; gap:12px }
+.dose-line strong,.dose-line span { text-align:right }
+.hit,.context-metrics .improved,.memory-row code { color:var(--teal) }
+.miss { color:var(--muted) }
+.dose-axis { position:relative; height:18px; background:linear-gradient(to right,transparent calc(50% - 1px),#aabacc calc(50% - 1px) 50%,transparent 50%) }
+.dose-axis i { height:10px; top:4px; position:absolute; border-radius:3px }
+.positive { left:50%; background:#1c9986 }
+.negative { right:50%; background:#bf5760 }
+.context-metrics .worsened { color:var(--danger) }
+.observation summary,.excluded summary { cursor:pointer; padding-top:4px }
+.observation summary:hover,.excluded summary:hover { color:var(--teal) }
+.context-metrics div { display:grid; grid-template-columns:2fr 1.4fr 1fr; gap:6px; padding:5px 0; border-top:1px solid var(--line) }
+.memory-row { padding-block:12px; border-bottom:1px solid var(--line) }
+.test-result { padding:10px; background:var(--soft); border-radius:8px; margin:8px 0; font-size:13px }
+@media(max-width:1030px) {
+  .topbar { flex-wrap:wrap; height:auto; padding-block:12px }
+  .brand { flex-wrap:wrap; max-width:100% }
+}
+@media(max-width:620px) {
+  #context-body { padding:12px }
+  #context-open,.brand #usage-link { flex:1 1 40%; font-size:13px }
+  .topbar .brand { flex-basis:100% }
+  .dose-row { padding:10px }
+  .dose-line { grid-template-columns:1fr 1fr 1fr; gap:6px; font-size:13px }
+  .dose-axis { grid-row:2; grid-column:1/-1 }
+  .context-metrics div { grid-template-columns:1fr auto }
+  .context-metrics div span:first-child { grid-column:1/-1 }
+}
+.context-tabs { display:flex; margin:14px 20px 0; gap:6px }
+.context-tabs button { font-size:13px; padding:7px 12px; color:var(--muted); border-color:transparent }
+.context-tabs [aria-pressed="true"] { background:var(--teal-bg); color:#075d50 }
+.replication .select-field { width:120px; margin:14px 0 }
+.contrast-scroll { overflow-x:auto }
+.contrast-scroll table { border-collapse:collapse; width:100%; text-align:right; white-space:nowrap; font-size:13px }
+.contrast-scroll th,.contrast-scroll td { padding:10px 8px; border-bottom:1px solid var(--line) }
+.contrast-scroll thead th { background:var(--soft); color:var(--muted); font-size:12px }
+.contrast-scroll th:first-child { text-align:left }
+.contrast-scroll strong,.contrast-scroll small { display:block; color:var(--teal) }
+.contrast-scroll small { color:var(--muted) }
+.contrast-scroll tbody tr:hover { background:var(--soft) }
+
+.replication .confirmation { padding:10px 12px; background:var(--teal-bg); border-radius:8px; font-weight:600; margin-bottom:10px }
+@media (max-width:800px) {
+  .contrast-scroll table { table-layout:fixed; min-width:390px; font-size:12px }
+  .contrast-scroll th,.contrast-scroll td { white-space:normal; padding:9px 3px }
+  .contrast-scroll th:first-child { width:23% }
+  .contrast-scroll th:last-child { width:13% }
+  .contrast-scroll thead th { font-size:11px }
+  .contrast-scroll small { font-size:10px }
+}

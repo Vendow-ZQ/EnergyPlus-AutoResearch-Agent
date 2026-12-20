@@ -17,6 +17,7 @@ from .inspect_model import INSPECT_MODEL_TOOL, inspect_model
 from .list_models import LIST_MODELS_TOOL, get_model_inventory
 from .query_model_objects import QUERY_MODEL_OBJECTS_TOOL, query_model_objects
 from .read_experiment_evidence import READ_EXPERIMENT_EVIDENCE_TOOL, read_experiment_evidence
+from .read_research_context import CONTEXT_TOOL, read_research_context
 from .read_file import READ_FILE_TOOL, read_file
 from .record_retrofit_plan import RECORD_RETROFIT_PLAN_TOOL, record_retrofit_plan
 from .run_energyplus_experiment import ENERGYPLUS_EXPERIMENT_TOOL, run_energyplus_experiment
@@ -27,6 +28,7 @@ from .set_window_glazing import SET_WINDOW_GLAZING_TOOL, set_window_glazing
 
 
 TOOLS = {
+    CONTEXT_TOOL["name"]: (CONTEXT_TOOL, read_research_context),
     TIME_TOOL["name"]: (TIME_TOOL, get_current_time),
     WEATHER_TOOL["name"]: (WEATHER_TOOL, get_current_weather),
     LIST_MODELS_TOOL["name"]: (LIST_MODELS_TOOL, get_model_inventory),
@@ -51,7 +53,7 @@ PARAMETER_TYPES = {
     "string": (str,), "boolean": (bool,), "integer": (int,), "number": (int, float), "array": (list,), "object": (dict,),
 }
 MODEL_READ_TOOLS = {LIST_MODELS_TOOL["name"], INSPECT_MODEL_TOOL["name"], QUERY_MODEL_OBJECTS_TOOL["name"]}
-READ_ONLY_TOOLS = MODEL_READ_TOOLS | {READ_FILE_TOOL["name"], RUN_TERMINAL_TOOL["name"], READ_EXPERIMENT_EVIDENCE_TOOL["name"]}
+READ_ONLY_TOOLS = MODEL_READ_TOOLS | {CONTEXT_TOOL["name"], READ_FILE_TOOL["name"], RUN_TERMINAL_TOOL["name"], READ_EXPERIMENT_EVIDENCE_TOOL["name"]}
 READ_ACTIONS = {
     "record_retrofit_plan": {"get", "list"},
     "compute_experiment_metrics": {"get", "outputs"},

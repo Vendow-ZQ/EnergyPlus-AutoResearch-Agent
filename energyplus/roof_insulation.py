@@ -130,13 +130,17 @@ def building_roofs(model):
     return approved
 
 
+def member_baseline(row):
+    return row["thickness_m"]
+
+
 def whole_building_options(model):
     roofs = building_roofs(model)
     if not roofs:
         return
     allowed = set.intersection(*(set(roof["allowed_thickness_m"]) for roof in roofs))
     yield from building_options("roof_insulation", "全楼外露屋面", roofs, "thickness",
-                                sorted(allowed), lambda row: row["thickness_m"], "m")
+                                sorted(allowed), member_baseline, "m")
 
 
 def prepare(model, operation, *, legacy):

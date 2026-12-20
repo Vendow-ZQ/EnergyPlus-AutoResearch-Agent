@@ -6,8 +6,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from ..workspace import command_environment
-from .catalog import ModelError, read_json
 from .openstudio import resolve_openstudio
+from .catalog import ModelError, read_json
 
 
 def edit_seed(seed, script, values):
