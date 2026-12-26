@@ -45,7 +45,18 @@
 |PCM|0|材料温度–焓表、密度、导热、层位、厚度、循环再生与 CondFD 稳定性。相同算法下对比等显热无潜热构造，再核节点温度和热容。示例曲线不授权到宿舍|
 |辐射制冷|0|需短波、光谱发射率、大气与天空长波耦合以及实测或文献校验。做同太阳吸收率对照，查净长波和表温|
 
-玻璃产品取样可另用 `python -m agent.research.glazing_design --budget 3 --min-vt 0.45`。按 U 值、SHGC 和可见光透射率联合选取，输出只作设计提案。光伏与储能回放见[供能核算说明](https://github.com/Vendow-ZQ/Thermal-Resilient-Agent/blob/main/docs/auto_research/pv-backup.md)。
+新玻璃实验用 `python -m agent.research.glazing_design --budget 3 --min-vt 0.45` 生成提案。以原窗为对照，先筛选满足透光要求的产品，再按 SHGC、U 和 VT 联合选取差异较大的样本。预算与透光下限由实验设定。原 Web 八档保留给固定 U 和 VT 的单因素试验。
+
+在论文工作区根目录独立验收下列项目。重跑时替换已有作业 ID。光伏与储能回放见[供能核算说明](https://github.com/Vendow-ZQ/Thermal-Resilient-Agent/blob/main/docs/auto_research/pv-backup.md)。
+
+```bash
+# 需要本地 ty17-v2-window_shading 归档及图形环境。去掉 --native 可做 10 min 全窗筛查
+python -m agent.tests.integration.ty17_shading_check --pixel-resolution 512 --native
+# 12 月 17 日统一版整栋光伏，50% 活性面积
+python -m agent.tests.integration.verify_taoyuan_measures roof_pv 全楼外露屋面 0.5 ty17-whole-roof-pv --revision taoyuan_20261217_031115 --whole --baseline-id ty17-whole-pv-reference
+# 23 °C 石膏板试件，同算法有无潜热对照
+python -m agent.tests.integration.verify_pcm_mechanism --id pcm-literature-23c-v1 --plasterboard
+```
 
 当前特定事件有 **22 个单项**。若独立离散取值，六轴笛卡尔积为 9×4×4×3×4×4＝6,912，包含未改基准。这只是上界。执行端已支持的双措施网格为窗×屋面保温 36 格。其余组合需编译验收，不能将 6,912 写成已授权数量。其他日期与全年联算会移除事件专用开窗策略。
 
