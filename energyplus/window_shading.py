@@ -190,3 +190,25 @@ def describe(item):
 
 def diagnostics(item):
     return [(r["name"], v) for r in item["target"].get("members", [item["target"]]) for v in VARIABLES]
+
+
+def audit_diagnostics(evidence, item):
+    """Separate a changed room score from measured window-level shading."""
+    measurements = {(row["key"].casefold(), row["variable"]): row
+                    for row in evidence["outputs"] if row["status"] == "measured"}
+    target = item["target"]
+    members = target.get("members", [target])
+    windows = {}
+    for member in members:
+        name = member["name"]
+        sunlit, solar = (measurements.get((name.casefold(), variable)) for variable in VARIABLES)
+        if not sunlit or not solar:
+            continue
+        windows[name] = {
+            "sunlit_fraction_delta": sunlit["candidate"]["mean"] - sunlit["baseline"]["mean"],
+            "transmitted_solar_delta_w": solar["candidate"]["mean"] - solar["baseline"]["mean"],
+            "direct_response_observed": sunlit["changed_hours"] > 0 or solar["changed_hours"] > 0,
+        }
+    return {"target_count": len(members), "measured_count": len(windows), "windows": windows,
+            "interpretation": "Use only measured windows to assess shading. Unchanged sunlit fraction and "
+                              "transmitted solar power do not support a direct shading benefit at that window."}

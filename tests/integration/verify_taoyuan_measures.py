@@ -54,7 +54,7 @@ def verify(kind: str, target: str, value: float, candidate_id: str, baseline_id:
     if revision:
         from agent.energyplus import roof_pv, timed_cooling
         outputs = [*OUTPUTS, [timed_cooling.SETPOINT, "Schedule Value"], [timed_cooling.AC, "Schedule Value"],
-                   *map(list, roof_pv.diagnostics(None))]
+                   *map(list, roof_pv.diagnostics(item if kind == "roof_pv" else None))]
     elif kind == "roof_pv":
         outputs = [*OUTPUTS, *map(list, measure.diagnostics(item))]
     baseline = submit(**registration, run_id=baseline_id, outputs=outputs)

@@ -79,7 +79,7 @@ def measure_diagnostics(baseline, candidate, item):
         return {}
     outputs = measure.diagnostics(item)
     run = load_simulation_result(candidate)
-    if grouped(item):
+    if grouped(item) and measure.key != "roof_pv":
         requested = {tuple(pair) for pair in run.settings.get("diagnostic_outputs", [])}
         outputs = [pair for pair in outputs if tuple(pair) in requested]
     window = run.outage_window()

@@ -23,8 +23,19 @@ MATERIAL = {"name": "Test gypsum reference", "thickness_m": 0.01905, "conductivi
 SOURCE = "https://bigladdersoftware.com/epx/docs/25-1/input-output-reference/group-surface-construction-elements.html#materialpropertyphasechange"
 
 
-def cell():
-    stock = MATERIAL
+def plasterboard():
+    """Table 5 and Eq. 9, specific enthalpy relative to -30 °C."""
+    mass_per_area = 25.0
+    cp = 28300 / mass_per_area
+    latent_step = 300000 / mass_per_area / 3
+    points = [[t, (t + 30) * cp + increments * latent_step]
+              for t, increments in [(-30, 0), (20, 0), (21, 1), (22, 2), (23, 3), (100, 3)]]
+    return {"name": "Literature plasterboard 23C", "thickness_m": 0.025,
+            "conductivity_w_mk": 0.27, "density_kg_m3": 1000.0,
+            "specific_heat_j_kgk": cp, "temperature_enthalpy": points}
+
+
+def cell(stock=MATERIAL):
     lines = [
         "Version,25.2;",
         "Timestep,60;",
@@ -68,14 +79,14 @@ def cell():
     return "\n".join(lines) + "\n"
 
 
-def solve(folder, weather, solver, use_pcm):
+def solve(folder, weather, solver, use_pcm, material=MATERIAL):
     folder.mkdir()
     source = folder / "in.idf"
-    source.write_text(cell() + (phase_change_idf(MATERIAL) if use_pcm else ""), encoding="utf8")
+    source.write_text(cell(material) + (phase_change_idf(material) if use_pcm else ""), encoding="utf8")
     if use_pcm:
-        receipt = verify_phase_change(source, MATERIAL, TARGET)
+        receipt = verify_phase_change(source, material, TARGET)
     else:
-        receipt = {"algorithm": "CondFD", "material": MATERIAL["name"]}
+        receipt = {"algorithm": "CondFD", "material": material["name"]}
     with (folder / "solver.log").open("wb") as log:
         subprocess.run([str(solver), "-w", str(weather), "-d", str(folder), str(source)],
                        stdout=log, stderr=subprocess.STDOUT, timeout=180, check=True)
@@ -86,7 +97,7 @@ def series(connection, name, key, unit):
     return output_series(connection, name, key, unit)[1]
 
 
-def collect(before_path, after_path):
+def collect(before_path, after_path, interval=(20, 20.5)):
     with open_outputs(before_path) as before, open_outputs(after_path) as after:
         nodes = {}
         rows = after.execute("""
@@ -99,7 +110,7 @@ def collect(before_path, after_path):
                                                                    series(after, name, TARGET, unit))]
             nodes.setdefault(index, {})["temperature" if "Temperature" in name else "capacitance"] = readings
         baked = [row for row in nodes.values() if "temperature" in row and "capacitance" in row
-                 and row["temperature"][1][0] < 20 < 20.5 < row["temperature"][1][1]
+                 and row["temperature"][1][0] < interval[0] < interval[1] < row["temperature"][1][1]
                  and row["capacitance"][1][1] > 2 * row["capacitance"][0][1]]
         if not baked:
             raise RuntimeError(f"No node traversed the melt interval with a latent-capacity signal: {nodes}.")
@@ -113,18 +124,22 @@ def collect(before_path, after_path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--id", default="pcm-native-mechanism")
+    parser.add_argument("--plasterboard", action="store_true", help="Test the published 23 °C plasterboard proxy")
     args = parser.parse_args()
+    material = plasterboard() if args.plasterboard else MATERIAL
+    source = "https://doi.org/10.3390/app11104680" if args.plasterboard else SOURCE
+    interval = (20, 23) if args.plasterboard else (20, 20.5)
     root = workspace_path(f"workbench/{args.id}")
     root.mkdir()
     model = get_model(**MODEL)
     _, _, _, weather, _ = resolve_workflow_inputs(model.folder, {"entry": model.entry.relative_to(model.folder).as_posix(), "original_workflow": read_json(model.entry)})
     solver = resolve_openstudio().parent.parent / "EnergyPlus/energyplus"
     before, after = root / "baseline", root / "candidate"
-    solve(before, weather, solver, False)
-    readback = solve(after, weather, solver, True)
-    summary = collect(before / "eplusout.sql", after / "eplusout.sql")
+    solve(before, weather, solver, False, material)
+    readback = solve(after, weather, solver, True, material)
+    summary = collect(before / "eplusout.sql", after / "eplusout.sql", interval)
     report = {"scope": "native test cell, prescribed boundary cycle, no actual B518 PCM product",
-              "parameter_source": SOURCE, "candidate": readback, "metrics": summary,
+              "parameter_source": source, "material": material, "candidate": readback, "metrics": summary,
               "baseline": display_path(before), "candidate_outputs": display_path(after)}
     atomic_text(root / "acceptance.json", json.dumps(report, indent=2) + "\n")
     print(display_path(root / "acceptance.json"))

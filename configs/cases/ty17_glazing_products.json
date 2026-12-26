@@ -1,0 +1,13 @@
+{
+  "model_id": "taoyuan_11a_b_l0",
+  "revision": "taoyuan_20261217_031115",
+  "source": "https://www.vitroglazings.com/media/xmsegrq0/international-performance-charts.pdf",
+  "basis": "Illustrative glazing units, 6 mm + 12 mm air + 6 mm, winter NFRC U in W/(m2 K). Local availability, frames and installed costs unverified.",
+  "products": [
+    {"id": "clear", "name": "Clear + Clear", "u_factor": 2.70, "shgc": 0.70, "visible_transmittance": 0.79},
+    {"id": "bronze", "name": "Solarbronze + Clear", "u_factor": 2.70, "shgc": 0.51, "visible_transmittance": 0.47},
+    {"id": "lowe-clear", "name": "Solarban 60 (2) Clear + Clear", "u_factor": 1.66, "shgc": 0.39, "visible_transmittance": 0.70},
+    {"id": "lowe-gray", "name": "Solarban 60 (2) Optigray + Clear", "u_factor": 1.66, "shgc": 0.30, "visible_transmittance": 0.50},
+    {"id": "lowe-solargray", "name": "Solarban 60 (2) Solargray + Clear", "u_factor": 1.66, "shgc": 0.25, "visible_transmittance": 0.35}
+  ]
+}

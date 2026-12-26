@@ -83,11 +83,12 @@
 |---|---|
 |glazing.py、roof_insulation.py|整栋单项，两者还可经 research/physics_matrix.py 组合|
 |wall_insulation.py、reflective_roof.py、envelope.py、opaque_edit.rb|外墙新增隔热层与屋面改短波吸收率，复用隔离构造及读回|
-|window_shading.py、add_window_overhang.rb|建筑坐标下新增全楼挑檐，敏感性试验|
+|window_shading.py、add_window_overhang.rb|建筑坐标下新增全楼挑檐，分别核对有记录的各窗受晒率和透射得热|
 |balcony_shading.py|仅登记的荔园阳台，桃源未开放|
 |natural_ventilation.py、dorm_ventilation.py/.rb|B518 单窗控制与全体宿舍事件日代理分开|
-|timed_cooling.py、roof_pv.py|B518 预冷、复冷和单屋面并网 PV，局部试验|
-|phase_change_material.py|仅 CondFD 机理试验|
+|timed_cooling.py|B518 预冷和复冷，仅限局部试验|
+|roof_pv.py、pv_backup.py|单屋面及整栋屋面的并网发电、断电脱网检查与假设负荷回放。未与制冷热响应联算|
+|phase_change_material.py|仅 CondFD 试件机理试验，含文献石膏板参数|
 |research/design_space.py 中的 radiative_cooling|仅记录缺失能力，不编译模型|
 
 ## 4. Web 与物理执行

@@ -54,7 +54,7 @@ REGISTRY = {
         Measure("window_shading", ("外遮阳", "Window overhang"), window_shading.study_options,
                 window_shading.prepare, window_shading.apply, window_shading.verify, window_shading.describe,
                 diagnostics=window_shading.diagnostics, whole_building_options=window_shading.whole_building_options,
-                member_baseline=window_shading.member_baseline),
+                member_baseline=window_shading.member_baseline, audit_diagnostics=window_shading.audit_diagnostics),
         Measure("balcony_shading", ("阳台遮阳", "Balcony shading"), lambda model, windows, zones: (),
                 balcony_shading.prepare, balcony_shading.apply, balcony_shading.verify, balcony_shading.describe,
                 diagnostics=balcony_shading.diagnostics, whole_building_options=balcony_shading.whole_building_options,
@@ -74,7 +74,8 @@ REGISTRY = {
         Measure("roof_pv", ("并网屋面光伏", "Grid-tied roof PV"), roof_pv.study_options,
                 roof_pv.prepare, roof_pv.apply, roof_pv.verify, roof_pv.describe, diagnostics=roof_pv.diagnostics,
                 diagnostic_windows=roof_pv.diagnostic_windows, missing_baseline=True,
-                audit_diagnostics=roof_pv.audit_diagnostics),
+                audit_diagnostics=roof_pv.audit_diagnostics,
+                whole_building_options=roof_pv.whole_building_options, member_baseline=roof_pv.member_baseline),
     )
 }
 
@@ -128,7 +129,9 @@ def diagnostic_outputs(options, zones):
             target = option["target"]
             members = target.get("members", [target])
             names = {row.get("diagnostic_key", row["name"]).casefold() for row in members if row.get("zone") in zones}
-            if grouped(option):
+            if grouped(option) and measure.key == "roof_pv":
+                keys.update(measure.diagnostics(option))
+            elif grouped(option):
                 keys.update(pair for pair in measure.diagnostics(option) if pair[0].casefold() in names)
             elif names:
                 keys.update(measure.diagnostics(option))

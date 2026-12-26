@@ -11,7 +11,8 @@ from .experiment_design import declining_directions
 
 def frozen_options(baseline) -> list[dict]:
     return [{**item, "labels": list(measure.labels)} for measure in REGISTRY.values()
-            if measure.whole_building_options for item in measure.whole_building_options(baseline)]
+            if measure.whole_building_options and measure.key != "roof_pv"
+            for item in measure.whole_building_options(baseline)]
 
 
 def available_options(contract: dict, rounds: list[dict]) -> list[dict]:
