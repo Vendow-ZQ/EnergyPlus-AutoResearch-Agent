@@ -34,7 +34,7 @@ def main():
     run = load_simulation_result(dict(candidate_id="ty17-v2-window_shading",run_id="outage"))
     source = next(workspace_path("models/taoyuan_11a_b_l0/taoyuan_20261217_031115/inputs").glob("*.epw"))
     solver = energyplus_executable()
-    if fingerprint(source) != run.settings["weather_sha256"] or fingerprint(solver) != run.settings["solver_sha256"]:
+    if not solver or fingerprint(source) != run.settings["weather_sha256"] or fingerprint(solver) != run.settings["solver_sha256"]:
         raise ModelError("Unmatched weather or simulator")
     if args.native:
         weather = source
@@ -47,8 +47,8 @@ def main():
     receipt = record["verification"]["measures"]["window_shading"]
     folder = workspace_path(report["model_record"]).parent
     seed = "inputs/taoyuan_20261217_031115.osm"
-    before, after = folder / "baseline" / seed, folder / "model" / seed
-    window_shading.verify(before, after, prepared, receipt)
+    original_osms = [folder / side / seed for side in ("baseline", "model")]
+    window_shading.verify(*original_osms, prepared, receipt)
     original_idfs = [workspace_path(report["physics"][key+"_idf"]) for key in ("baseline", "candidate")]
     window_shading.verify(*original_idfs, prepared, receipt)
     if args.native:
@@ -107,6 +107,9 @@ def main():
                              changed=sum(abs(x-y)>1e-7 for x,y in zip(a,b,strict=True)))
         rows[r["name"]]=values
     result = dict(path=display_path(root), minutes=minutes, alternate=args.alternate, windows=len(rows),
+                  osm_sha256=[fingerprint(path) for path in original_osms],
+                  source_idf_sha256=[fingerprint(path) for path in original_idfs],
+                  solver_sha256=fingerprint(solver), weather_sha256=fingerprint(weather),
                   pixel_resolution=args.pixel_resolution,
                   changed={v:sum(r[v]["changed"]>0 for r in rows.values()) for v in (SOLAR,LIT)},
                   mean_total_w={k:sum(r[SOLAR][k] for r in rows.values()) for k in ("baseline","candidate")})
