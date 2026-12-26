@@ -19,6 +19,9 @@ def resolve_openstudio() -> Path:
         raise FileNotFoundError(f"OpenStudio CLI is not executable: {candidate}")
 
     candidates = [AGENT_ROOT / ".tools/openstudio-3.11.0/bin/openstudio"]
+    # A Dissertation checkout shares its local CLI with the Agent submodule.
+    if (AGENT_ROOT.parent / "scripts/modeling/run_preserving_history.py").is_file():
+        candidates.append(AGENT_ROOT.parent / ".tools/openstudio-3.11.0/bin/openstudio")
     if found := shutil.which("openstudio"):
         candidates.append(Path(found))
     for pattern in ("OpenStudioApplication-*/OpenStudioApp.app/Contents/MacOS/openstudio", "OpenStudio-*/bin/openstudio"):

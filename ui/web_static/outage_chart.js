@@ -1,10 +1,18 @@
-const colors = {
-  baseline:"#52658a", candidate:"#007568", threshold:"#935628", excess:"#a957242b",
-  ink:"#344962", grid:"#dce4ec", pre:"#f4f6f9", outage:"#fcf2e5", post:"#edf6f3",
-};
-
 export function outageChart(canvas, readout) {
   const ctx = canvas.getContext("2d");
+  const style = getComputedStyle(canvas);
+  const color = token => style.getPropertyValue(token).trim();
+  const colors = {
+    baseline: color("--chart-baseline"),
+    candidate: color("--accent"),
+    threshold: color("--chart-threshold"),
+    excess: color("--chart-excess"),
+    ink: color("--muted"),
+    grid: color("--line"),
+    pre: color("--soft"),
+    outage: color("--chart-outage"),
+    post: color("--chart-recovery"),
+  };
   let series, labels, layout, cursor = null;
 
   function line(points, color, dash=[], width=1) {
@@ -57,7 +65,7 @@ export function outageChart(canvas, readout) {
       line([[frame.left,y(value)],[frame.right,y(value)]],colors.grid);
     }
     for (const hour of [0,restore]) {
-      line([[x(hour),frame.top],[x(hour),frame.bottom]],"#9b8066",[3,4]);
+      line([[x(hour),frame.top],[x(hour),frame.bottom]],colors.threshold,[3,4]);
     }
     if (threshold != null) {
       const startIndex = Math.round(-start/step), stopIndex = Math.round((restore-start)/step);

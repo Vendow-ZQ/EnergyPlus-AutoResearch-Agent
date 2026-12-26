@@ -47,6 +47,9 @@ def make_space(options):
 
 
 def prepare(root, protocol):
+    manifest_path = root/"manifest.json"
+    if manifest_path.is_file() and read_json(manifest_path).get("objective") != "SET":
+        raise ModelError("The historical HI campaign is an archive. Use a new campaign with SET anchors.")
     ids, anchors = protocol["ids"], protocol["anchors"]
     if (protocol["design"] != DESIGN or len(anchors) != 3 or len(set(anchors)) != 3
             or len(ids) != 4 or len(set(ids)) != 4 or type(protocol["budget"]) is not int
@@ -64,16 +67,17 @@ def prepare(root, protocol):
         shared = [contract[k] for k in ("baseline_sha256", "score_method", "measure_scope", "measure_schema",
                                         "weather", "diagnostic_outputs")] + [selected, case["zones"], case["outage_hours"]]
         if (context is not None and shared != context or case.get("annual") or len(selected) != 4
-                or case["resilience_index"] != "HI" or events and event[0] <= events[-1][0]):
-            raise ModelError("Requires matched baseline, scoring and candidates across increasing outage dates.")
+                or case["resilience_index"] != "SET" or events and event[0] <= events[-1][0]):
+            raise ModelError("Requires matched SET baselines, scoring and candidates across increasing outage dates.")
         context = shared
         events.append(event)
         sources[sid] = fingerprint(folder/"contract.json")
     space = make_space(selected)
-    manifest = dict(protocol_sha256=fingerprint(root/"protocol.json"), policy_sha256=fingerprint(Path(transfer_policy.__file__)),
+    manifest = dict(objective="SET", protocol_sha256=fingerprint(root/"protocol.json"),
+                    policy_sha256=fingerprint(Path(transfer_policy.__file__)),
                     sources=sources, events=[list(e) for e in events], space=space,
                     parameters={o["id"]: o["parameter"] for o in selected})
-    freeze(root/"manifest.json", manifest)
+    freeze(manifest_path, manifest)
     return space
 
 
@@ -113,7 +117,7 @@ def panel(root, sid, ids, workers):
 
 def trial(space, prior, reveal, budget, seed, *, first=None, journal=None):
     history = []
-    incumbent = dict(key="", delta={"HI": 0., "SET": 0.})
+    incumbent = dict(key="", delta={"SET": 0.})
     for step in range(1, budget+1):
         action = transfer_policy.decide(space, prior, history, seed)
         if first and step == 1:
@@ -124,20 +128,21 @@ def trial(space, prior, reveal, budget, seed, *, first=None, journal=None):
         if journal:
             freeze(journal/f"{step}-decision.json", action)
         observation = reveal(key)
-        if observation["delta"]["HI"] > incumbent["delta"]["HI"]:
+        if observation["delta"]["SET"] > incumbent["delta"]["SET"]:
             incumbent = dict(key=key, delta=observation["delta"])
         history.append(dict(**action, **observation, incumbent=incumbent))
         if journal:
             freeze(journal/f"{step}-observation.json", history[-1])
-    return dict(rounds=history, best=incumbent, auc=mean(r["incumbent"]["delta"]["HI"] for r in history))
+    return dict(rounds=history, best=incumbent, auc=mean(r["incumbent"]["delta"]["SET"] for r in history))
 
 
 def oracle(rows):
-    base = rows[""]["scores"]
+    base = rows[""]["scores"]["SET"]
 
     def reveal(key):
         row = rows[key]
-        return dict(scores=row["scores"], delta={k: row["scores"][k]-base[k] for k in ("HI", "SET")},
+        score = row["scores"]["SET"]
+        return dict(scores={"SET": score}, delta={"SET": score-base},
                     source=row["folder"], sql_sha256=row["outputs"]["eplusout.sql"])
     return reveal
 
@@ -147,16 +152,16 @@ def summarize(panels, batches, space, spec):
     for event, control, learned in [(1, 2, 3), (2, 4, 5)]:
         rows = panels[event]
         cold, warm = batches[control], batches[learned]
-        optimum = max(r["scores"]["HI"] for r in rows.values()) - rows[""]["scores"]["HI"]
+        optimum = max(r["scores"]["SET"] for r in rows.values()) - rows[""]["scores"]["SET"]
         def hit(batch):
             return next((n for n, r in enumerate(batch["rounds"], 1)
-                         if r["incumbent"]["delta"]["HI"] == optimum), None)
+                         if r["incumbent"]["delta"]["SET"] == optimum), None)
         def replay(prior, first=None):
             return trial(space, prior, oracle(rows), spec["budget"], spec["seed"], first=first)["auc"]
         cold_starts = [replay([], first=k) for k in space]
         fixed = max(space, key=lambda k: sum(space[k].values()))
         comparisons.append(dict(control=control, learned=learned, primary_gain=warm["auc"]-cold["auc"],
-                                final_gain={k: warm["best"]["delta"][k]-cold["best"]["delta"][k] for k in ("HI","SET")},
+                                final_gain={"SET": warm["best"]["delta"]["SET"]-cold["best"]["delta"]["SET"]},
                                 panel_best=optimum, hit=[hit(cold), hit(warm)], cold_start_mean=mean(cold_starts),
                                 cold_start_range=[min(cold_starts), max(cold_starts)],
                                 fixed_max_delta=oracle(rows)(fixed)["delta"],
@@ -169,7 +174,7 @@ def learning_review(summary):
     paired = summary["comparisons"]
     last = summary["batches"][-1]
     marginal = last["auc"] - paired[-1]["v1_auc"]
-    gaps = [summary["batches"][p["learned"]-1]["auc"] - max(0., p["fixed_max_delta"]["HI"]) for p in paired]
+    gaps = [summary["batches"][p["learned"]-1]["auc"] - max(0., p["fixed_max_delta"]["SET"]) for p in paired]
     reasons = []
     if any(p["primary_gain"] <= 0 for p in paired):
         reasons.append("transfer_not_consistently_better")
@@ -203,7 +208,7 @@ def execute(root, workers=4):
         freeze(folder/"contract.json", dict(manifest=fingerprint(root/"manifest.json"), panel=costs[event]["sha256"],
                parents={str(i): fingerprint(root/f"B{i:02}/result.json") for i in parents}))
         outcome = trial(space, prior, oracle(rows), spec["budget"], spec["seed"], journal=folder)
-        result = dict(batch=number, study=sid, parents=parents, baseline=rows[""]["scores"], **outcome)
+        result = dict(batch=number, study=sid, parents=parents, baseline={"SET": rows[""]["scores"]["SET"]}, **outcome)
         freeze(folder/"result.json", result)
         if not (folder/"timing.json").exists():
             save_json(folder/"timing.json", dict(end=now(), decision_and_io_s=monotonic()-start, model_requests=0, tokens=0))

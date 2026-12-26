@@ -150,12 +150,34 @@ class WebWorkbenchTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "所选的 HI 或 SET"):
             OutageSettings.model_validate({**self.settings, "resilience_index": "HI"})
 
+    def test_new_batch_accepts_only_set_without_changing_legacy_contracts(self):
+        from agent.research.outage_study import create_batch
+
+        payload = {key: value for key, value in self.settings.items() if key not in {"window", "primary_metric"}}
+        payload.update(zones=["DORM"], resilience_index="HI")
+        self.assertEqual(OutageSettings.model_validate(payload).resilience_index, "HI")
+        with self.assertRaisesRegex(ValueError, "新建断电批次统一使用 SET"):
+            create_batch(payload)
+
+    def test_create_form_options_advertise_the_backend_search_goals(self):
+        handler = Mock(path="/api/options")
+        with (patch("agent.ui.web.inventory", return_value=([], {})),
+              patch("agent.ui.web.list_chat_models", return_value=[])):
+            WorkbenchHandler.do_GET(handler)
+        status, options = handler.reply.call_args.args
+        self.assertEqual(status, 200)
+        self.assertEqual(options["search_goals"], ("improve", "characterize"))
+        for goal in options["search_goals"]:
+            self.assertEqual(OutageSettings.model_validate({**self.settings, "search_goal":goal}).search_goal, goal)
+
     def test_multi_zone_batch_includes_all_five_metrics_and_validates_annual_scope(self):
         payload = {key: value for key, value in self.settings.items() if key not in {"window", "primary_metric"}}
-        payload.update(zones=["DORM1", "DORM2"], resilience_index="HI")
+        payload.pop("resilience_index", None)
+        payload.update(zones=["DORM1", "DORM2"])
         settings = OutageSettings.model_validate(payload)
         self.assertEqual(len(settings.metrics), 5)
-        self.assertTrue(all(key.startswith("HI.") for key in settings.metrics))
+        self.assertEqual(settings.resilience_index, "SET")
+        self.assertTrue(all(key.startswith("SET.") for key in settings.metrics))
         with self.assertRaisesRegex(ValueError, "过热需要填写"):
             OutageSettings.model_validate({**payload, "annual": {"weather_id": "annual", "groups": ["occupied_overheat"]}})
         with self.assertRaisesRegex(ValueError, "卧室夜间评价热区"):

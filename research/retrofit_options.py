@@ -6,6 +6,7 @@ from ..energyplus.building_scope import BUILDING, grouped
 from ..energyplus.catalog import ModelError
 from ..energyplus.measure_options import candidate as option
 from ..energyplus.measures import REGISTRY, implementation
+from .experiment_design import declining_directions
 
 
 def frozen_options(baseline) -> list[dict]:
@@ -18,6 +19,21 @@ def available_options(contract: dict, rounds: list[dict]) -> list[dict]:
     tried.update(contract.get("transfer", {}).get("procedural", {}).get("exclude", []))
     return [item for item in contract["candidates"] if item["id"] not in tried
             and (contract.get("measure_scope") != BUILDING or grouped(item))]
+
+
+def improvement_search(contract: dict) -> bool:
+    case = contract.get("case", {})
+    return (case.get("search_goal") == "improve" and case.get("resilience_index") == "SET"
+            and case.get("feedback") != "masked" and not case.get("manual_order") and not case.get("annual"))
+
+
+def decision_pool(contract: dict, rounds: list[dict]) -> tuple[list[dict], dict]:
+    options = available_options(contract, rounds)
+    if not improvement_search(contract):
+        return options, {}
+    prior = [row for row in rounds if row.get("phase", "completed") == "completed"]
+    blocked = declining_directions(contract["candidates"], prior, contract.get("transfer"), options)
+    return [item for item in options if item["id"] not in blocked], blocked
 
 
 def selected_option(contract: dict, rounds: list[dict], step: dict) -> dict:
@@ -131,7 +147,8 @@ def reference_choice(options: list[dict], prior: list[dict], zones: list[str], p
     kind = relevant[0]["type"]
     same_target = [item for item in relevant if item["type"] == kind and item["target"]["object_id"] == target_id]
 
-    selected = min(same_target, key=lambda item: abs(item["parameter"]["value"] - item["parameter"]["baseline"]))
+    selected = (same_target[0] if same_target[0]["parameter"]["baseline"] is None else
+                min(same_target, key=lambda item: abs(item["parameter"]["value"] - item["parameter"]["baseline"])))
     return selected, implementation(kind).describe(selected)[2]
 
 

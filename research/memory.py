@@ -31,6 +31,8 @@ def archive(study_id):
     contract = read_json(folder / "contract.json")
     if fingerprint(folder/"contract.json") != report["contract_sha256"]:
         raise ModelError("Study changed during promotion.")
+    if contract["case"].get("resilience_index") != "SET":
+        raise ModelError("Only SET studies can publish new planner memories.")
     if contract["case"].get("feedback") == "masked":
         raise ModelError("Masked controls cannot publish planner memories.")
     events = [{key: row[key] for key in ("round", "option_id", "phase", "score_delta", "evaluation", "hashes",

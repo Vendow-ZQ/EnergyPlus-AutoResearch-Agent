@@ -16,8 +16,8 @@ class BalconyPlanner(OutageDriver):
         group = next(row for row in evidence["candidates"] if row["type"] == "balcony_shading")
         choice = group["choices"][-1]
         assert group["target"]["count"] == 28 and group["target"]["represented_count"] == 172
-        return json.dumps({"candidate_id": choice["candidate_id"], "hypothesis": "延伸全部阳台的遮阳后，评价区 HI 超限度时下降。",
-                           "reason": "验证同一遮阳深度应用于全楼阳台的影响。"}, ensure_ascii=False)
+        return json.dumps({"candidate_id": choice["candidate_id"], "hypothesis": "延伸全部阳台的遮阳后，评价区 SET 超限度时下降。",
+                           "reason": "验证同一遮阳深度应用于全楼阳台的影响。", "expected_delta": 1.0}, ensure_ascii=False)
 
 
 def main():
@@ -25,7 +25,7 @@ def main():
     model = next(row for row in models if row["model_id"] == "liyuan_2_tower")
     identifier = create_batch({**{key: model[key] for key in ("model_id", "revision", "weather_id")},
                                "zones": ["TZ_F09_R01"], "outage_date": "2023-07-26", "max_rounds": 1,
-                               "resilience_index": "HI"})
+                               "resilience_index": "SET"})
     folder = study_path(identifier)
     print(f"Batch evidence: {display_path(folder)}", flush=True)
     driver = BalconyPlanner(folder)

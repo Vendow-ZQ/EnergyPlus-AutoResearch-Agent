@@ -1,7 +1,9 @@
 """Add a temperature-difference gate to B518's scheduled operable-window flow."""
 
+from . import dorm_ventilation
+from .building_scope import grouped
 from .catalog import ModelError, read_json
-from .envelope import field, surface_bindings, unchanged_bindings
+from .envelope import approved_revision, field, surface_bindings, unchanged_bindings
 from .glazing import selectable_windows
 from .inspection import field_key, input_path, read_input
 from .measure_options import candidate
@@ -15,7 +17,7 @@ FLOW = "Zone Ventilation Current Density Volume Flow Rate"
 
 def study_options(model, windows, zones):
     config = read_json(CONFIG)
-    if (model.folder.parent.name, model.folder.name) != (config["model_id"], config["revision"]):
+    if not approved_revision(model, config):
         return
     window = next((win for win in (selectable_windows(model) if windows is None else windows)
                    if win["name"] == config["window"] and win["zone"] == config["zone"]), None)
@@ -44,14 +46,20 @@ def study_options(model, windows, zones):
 
 
 def prepare(model, item, *, legacy):
+    if grouped(item):
+        return dorm_ventilation.prepare(model, item)
     return {**item["target"], "value": item["parameter"]["value"], "baseline": item["parameter"]["baseline"]}
 
 
 def apply(seed, prepared):
+    if "members" in prepared:
+        return dorm_ventilation.apply(seed, prepared)
     return edit_seed(seed, "control_window_ventilation.rb", prepared)
 
 
 def verify(before, after, prepared, receipt):
+    if "members" in prepared:
+        return dorm_ventilation.verify(before, after, prepared, receipt)
     osm = after.suffix.casefold() == ".osm"
     prefix = "OS:" if osm else ""
     def inputs(path):
@@ -76,6 +84,8 @@ def verify(before, after, prepared, receipt):
 
 
 def describe(item):
+    if grouped(item):
+        return dorm_ventilation.describe(item)
     target, parameter = item["target"], item["parameter"]
     return (f"维持可开窗日程，只有室内比室外高至少 {parameter['value']:g}°C 时，允许模型中的自然通风。",
             [{"view": "source", "object_id": target["opening_id"], "observation": "模型中的 B518 可开启外窗。"},
@@ -84,5 +94,7 @@ def describe(item):
 
 
 def diagnostics(item):
+    if grouped(item):
+        return [(r["zone"], v) for r in item["target"]["members"] for v in (ACH, FLOW)]
     target = item["target"]
     return [(target["zone"], ACH), (target["zone"], FLOW), (target["schedule"], "Schedule Value")]

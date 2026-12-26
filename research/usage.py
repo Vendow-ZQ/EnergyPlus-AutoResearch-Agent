@@ -7,6 +7,7 @@ from uuid import UUID
 
 from ..energyplus.catalog import ModelError, read_json, valid_id
 from ..workspace import workspace_path
+from .token_estimate import historical_estimate
 from .store import save_json, study_path
 
 
@@ -68,7 +69,14 @@ def aggregate_requests(summary):
     complete = [r["usage"] for r in calls if all(type(n) is int and n >= 0 for n in
                 ((r.get("usage") or {}).get(k) for k in ("input", "output")))]
     covered = len(complete)
-    return dict(requests=len(calls), coverage=covered,
+    estimates = [r["estimate"] for r in calls if r.get("estimate") and not all(
+        type((r.get("usage") or {}).get(k)) is int for k in ("input", "output"))]
+    combined = complete + estimates
+    projected = {k: sum(u[k] for u in combined) for k in ("input", "output")}
+    projected["total"] = projected["input"] + projected["output"]
+    return dict(requests=len(calls), coverage=covered, estimated_calls=len(estimates),
+                estimated_totals=projected if estimates else None,
+                estimate_methods=sorted({u["method"] for u in estimates}),
                 total=sum(u["input"] + u["output"] for u in complete) if complete else None,
                 retries=summary["model_retries"],
                 model_s=sum(r.get("duration_ms", 0) for r in calls)/1000,
@@ -80,6 +88,18 @@ def batch_usage(path, state):
     """Partition recorded active intervals, preserving pauses and logical request IDs."""
     groups, requests, jobs = {}, {}, {}
     previous = active = None
+    output = {}
+    # Older studies lacked request snapshots. Keep reconstructed counts separate
+    # from original events, and prefer recorded counters whenever available.
+    recovered = {}
+    sidecar = path.with_name("usage_estimates.json")
+    if sidecar.is_file() and not sidecar.is_symlink():
+        try:
+            saved = json.loads(sidecar.read_text(encoding="utf-8"))
+            if isinstance(saved, dict) and saved.get("study") == state["study_id"] and isinstance(saved.get("calls"), dict):
+                recovered = saved["calls"]
+        except (OSError, ValueError):
+            pass
 
     def group(key):
         return groups.setdefault(key, dict(model_requests=[], model_retries=0,
@@ -116,6 +136,8 @@ def batch_usage(path, state):
                     previous = None
                 elif kind == "model_retry":
                     row["model_retries"] += 1
+                elif kind in {"reasoning", "answer_delta"} and event.get("request_id"):
+                    output.setdefault(event["request_id"], []).append(event["text"])
                 elif kind == "thinking" and event.get("request_id"):
                     rid = event["request_id"]
                     if rid not in requests:
@@ -125,6 +147,25 @@ def batch_usage(path, state):
                     call["duration_ms"] = event.get("duration_ms", round((now-call["start"]).total_seconds()*1000))
                     if event.get("usage"):
                         call["usage"] = event["usage"]
+                    if event.get("estimate"):
+                        call["estimate"] = event["estimate"]
+                    elif status == "completed" and rid in output and not all(
+                            type((call.get("usage") or {}).get(k)) is int for k in ("input", "output")):
+                        folder = path.parent / "requests"
+                        source = folder / f"{rid}.json"
+                        if valid_id(rid) and not folder.is_symlink() and not source.is_symlink():
+                            try:
+                                call["estimate"] = historical_estimate(source, source.stat().st_mtime_ns,
+                                                                       "".join(output[rid]))
+                            except (OSError, ValueError, KeyError, TypeError):
+                                pass  # Historical requests may predate evidence capture.
+                        fallback = recovered.get(rid)
+                        if ("estimate" not in call and isinstance(fallback, dict)
+                                and isinstance(fallback.get("method"), str)
+                                and all(type(fallback.get(k)) is int and fallback[k] >= 0 for k in ("input", "output"))):
+                            call["estimate"] = fallback
+                    if status != "running":
+                        output.pop(rid, None)
                 elif kind == "simulation":
                     job = (key, stage)
                     if status in {"queued", "preparing", "running"}:
@@ -179,22 +220,26 @@ def snapshot():
                                                folder/"results.json", folder/"review.json"]):
                 raise ModelError("Linked campaign records are not supported.")
             manifest = read_json(path)
+            uses_set = manifest.get("objective") == "SET"
             batches, full, panels = [], [], []
             for result in sorted(folder.glob("B[0-9][0-9]/result.json")):
                 item = read_json(result)
                 timing = read_json(result.with_name("timing.json"))
-                batches.append(dict(batch=item["batch"], parents=item["parents"], auc=item["auc"],
-                                    trajectory=[r["incumbent"]["delta"]["HI"] for r in item["rounds"]],
-                                    best=item["best"], study=item["study"], **timing))
+                batches.append(dict(batch=item["batch"], parents=item["parents"],
+                                    rounds=len(item["rounds"]),
+                                    trajectory=[r["incumbent"]["delta"]["SET"] for r in item["rounds"]] if uses_set else [],
+                                    auc=item["auc"] if uses_set else None,
+                                    best=item["best"]["delta"]["SET"] if uses_set else None,
+                                    study=item["study"], **timing))
                 if result.with_name("full.json").exists():
                     validated = read_json(result.with_name("full.json"))
-                    full.append(dict(batch=item["batch"], delta=validated["delta"], elapsed_s=validated["elapsed_s"],
+                    full.append(dict(batch=item["batch"], delta=validated["delta"]["SET"], elapsed_s=validated["elapsed_s"],
                                      reused=validated.get("candidate", {}).get("cache_hit")))
             if (folder/"results.json").exists():
                 panels = read_json(folder/"results.json")["panels"]
-            review = read_json(folder/"review.json") if (folder/"review.json").exists() else None
+            review = read_json(folder/"review.json") if uses_set and (folder/"review.json").exists() else None
             campaigns.append(dict(name=folder.name, events=manifest["events"], batches=batches,
-                                  full=full, panels=panels, review=review))
+                                  full=full, panels=panels, review=review, uses_set=uses_set))
         except (OSError, ValueError, TypeError, KeyError, ModelError):
             errors.append(folder.name)
     development = []

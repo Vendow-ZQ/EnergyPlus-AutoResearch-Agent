@@ -41,8 +41,8 @@ class TransferTests(TestCase):
         def reveal(k):
             revealed.append(k)
             self.assertEqual(json.loads((self.root/f"{len(revealed)}-decision.json").read_text())["key"], k)
-            return {"delta": {"HI": -1, "SET": -2}}
-        prior = [[dict(key="g0", delta={"HI": -4}), dict(key="r1", delta={"HI": 3})]]
+            return {"delta": {"SET": -2}}
+        prior = [[dict(key="g0", delta={"SET": -4}), dict(key="r1", delta={"SET": 3})]]
         result = tc.trial(self.space, prior, reveal, 5, 0, journal=self.root)
         self.assertEqual(revealed[0], "r1")
         self.assertEqual(len(set(revealed)), 5)
@@ -52,7 +52,7 @@ class TransferTests(TestCase):
             tc.trial(self.space, prior, reveal, 5, 0, first="bad")
 
     def test_repeat_blocked_before_reveal(self):
-        reveal = Mock(return_value={"delta": {"HI": 1}})
+        reveal = Mock(return_value={"delta": {"SET": 1}})
         with patch.object(tc.transfer_policy, "decide", return_value={"key": "g0"}), self.assertRaises(ModelError):
             tc.trial(self.space, [], reveal, 2, 7)
         self.assertEqual(reveal.call_count, 1)
@@ -64,12 +64,12 @@ class TransferTests(TestCase):
             folder.mkdir(parents=True)
             save_json(folder/"state.json", {})
             save_json(folder/"contract.json", dict(case=dict(outage_date=f"2026-08-0{n+1}", start_hour="00",
-                    zones=["z"], outage_hours=24, resilience_index="HI"), baseline_sha256="same",
+                    zones=["z"], outage_hours=24, resilience_index="SET"), baseline_sha256="same",
                     score_method={}, measure_scope="whole_building", measure_schema=1,
                     weather={}, diagnostic_outputs=[], candidates=options()))
         protocol = dict(anchors=anchors, ids=[o["id"] for o in options()], seed=1, budget=5, design=tc.DESIGN)
         save_json(self.root/"protocol.json", protocol)
-        rows = {k: dict(scores={"HI": n, "SET": n}, folder=k, outputs={"eplusout.sql": k})
+        rows = {k: dict(scores={"SET": n}, folder=k, outputs={"eplusout.sql": k})
                 for n, k in enumerate(["", *self.space])}
         with patch.object(tc, "panel", return_value=(rows, {"sha256":"receipt"})) as get_panel:
             result = tc.execute(self.root)
@@ -139,6 +139,48 @@ class TransferTests(TestCase):
         self.assertIn("20 (partial)", html)
         self.assertIn("Round 2", html)
         self.assertNotIn("Codex", html)
+
+    def test_six_round_usage_persistence_and_historical_fallback(self):
+        from agent.research.activity import log_event
+        from agent.research.outage_study import OutageDriver
+        from agent.llm.stream import ModelTurn
+
+        folder = self.root / ".studies" / "six"
+        folder.mkdir(parents=True)
+        driver = OutageDriver.__new__(OutageDriver)
+        driver.folder, driver.cancel_file = folder, folder / ".stop"
+        driver.frozen = dict(planner_evidence_version=2, planner=dict(model="test", profile="default"))
+        driver.state = dict(study_id="six", status="completed", rounds=[], phase="planning")
+        log_event(folder, "status", "", status="preparing")
+        log_event(folder, "status", "", status="ready")
+        log_event(folder, "status", "", status="running")
+        with patch("agent.research.outage_study.open_model") as connect:
+            client = connect.return_value.__enter__.return_value
+            for i in range(1, 7):
+                driver.state["phase"] = "planning"
+                client.stream.return_value = ModelTurn("plan", [], [], dict(input=20, output=3) if i == 6 else None)
+                driver.ask("plan", "design", dict(index=i))
+                driver.state["rounds"].append(dict(round=i))
+                driver.state["phase"] = "candidate"
+                client.stream.return_value = ModelTurn("review", [], [])
+                driver.ask("review", "review", dict(index=i))
+            self.assertTrue(all(call.kwargs["meter_usage"] for call in connect.call_args_list))
+        log_event(folder, "status", "", status="completed")
+        save_json(folder / "state.json", driver.state)
+        path = folder / "events.jsonl"
+        events = list(map(json.loads, path.read_text().splitlines()))
+        self.assertEqual(sum(bool(e.get("estimate")) for e in events), 11)
+        for event in events:
+            event.pop("estimate", None)  # replay older logs
+        path.write_text("".join(json.dumps(e)+"\n" for e in events))
+        data = batch_snapshot()
+        item, = data["studies"]
+        self.assertEqual((item["requests"], item["coverage"], item["estimated_calls"], item["total"]), (12,1,11,23))
+        self.assertEqual([r["requests"] for r in item["rounds"]], [0]+[2]*6)
+        self.assertEqual(item["estimated_totals"]["total"], sum(
+            r["estimated_totals"]["total"] for r in item["rounds"][1:]))
+        self.assertTrue(all(r["elapsed_s"] is not None for r in item["rounds"]))
+        self.assertIn("≈", render(data))
 
     def test_turn_delta_and_dashboard(self):
         lines = []

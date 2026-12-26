@@ -40,7 +40,8 @@ def translate_for_verification(folder: Path, source: Path, record: dict, cancel_
 
 
 def build_experiment_model(values: dict, *, baseline_model: ModelRevision | None = None,
-                           cancel_file: Path | None = None, frozen_option: dict | None = None) -> dict:
+                           cancel_file: Path | None = None, frozen_option: dict | None = None,
+                           expected_baseline: str | None = None) -> dict:
     keys = ("model_id", "revision", "plan_id")
     identity = {key: values[key] for key in keys}
     plan = record_retrofit_plan({**identity, "action": "get"})["record"]
@@ -53,6 +54,8 @@ def build_experiment_model(values: dict, *, baseline_model: ModelRevision | None
         if fingerprint(local_path(baseline.folder, evidence["file"])) != evidence["sha256"]:
             raise ModelError("The baseline changed since the plan was saved. Inspect the model and save a new plan.")
     baseline_sha = tree_digest(baseline.folder)
+    if expected_baseline is not None and baseline_sha != expected_baseline:
+        raise ModelError("Baseline changed since option discovery.")
     request = {**identity, "measure_numbers": selected, "glazing": glazing, "source_edit": edit, "baseline_sha256": baseline_sha}
     request.update({key: values[key] for key in ("roof_insulation", "measure") if values.get(key)})
     if not glazing and not edit and not (request.keys() & {"roof_insulation", "measure"}):

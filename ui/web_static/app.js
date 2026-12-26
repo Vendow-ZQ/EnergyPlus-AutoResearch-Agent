@@ -23,9 +23,9 @@ function applyLanguage() {
     else node.setAttribute(attribute,t(zh,en));
   }
   const button = $("language-toggle");
-  button.textContent = t("English","中文");
-  button.lang = t("en","zh-CN");
-  button.setAttribute("aria-label",t("Switch to English","切换到中文"));
+  button.setAttribute("aria-pressed",String(language === "en"));
+  button.lang = language;
+  button.setAttribute("aria-label",t("切换到英文","Switch to Chinese"));
   document.querySelectorAll("select").forEach(syncSelect);
 }
 
@@ -58,7 +58,49 @@ const phaseText = {
   finished:["已结束","Finished"],
 };
 const phaseLabel = value => phaseText[value]?.[t(0,1)] || "";
+const retrofitEnglish = {
+  "该外窗属于冻结的整栋改造范围。":"This window is in the fixed whole-building retrofit scope.",
+  "该外露屋面及其保温层属于冻结的整栋改造范围。":"This exposed roof and its insulation are in the fixed whole-building retrofit scope.",
+  "该外露屋面属于冻结的整栋改造范围。":"This exposed roof is in the fixed whole-building retrofit scope.",
+  "同一断电条件下提高断电热韧性综合指数，另报告其他已选指标的权衡。":"Improve resilience under the same outage conditions and report trade-offs for the other selected metrics.",
+  "回读实际构造后与冻结基线对比断电热韧性综合指数。":"Verify the applied construction and compare the resilience score with the fixed baseline.",
+  "改善所选热区的断电热韧性，改造范围为 ":"Improve outage resilience in the selected zones. Scope: ",
+  "登记外墙、空间及保温代理物性已核对。":"Exterior walls, spaces and proxy insulation properties verified.",
+  "按各立面外法线从窗顶边向外挑出。":"Project outward from each window head along the facade normal.",
+  "既有阳台轮廓、楼层倍率及邻接阳台门均已确认。":"Existing balcony outlines, floor multipliers and adjoining balcony doors verified.",
+  "可开启窗和宿舍一一对应，走廊独立通风不变。":"Each dorm room has one operable window. Corridor ventilation is unchanged.",
+  "超限度时":"Degree-hours above threshold", "超限时长":"Exceedance duration", "断电峰值":"Outage peak",
+  "首次超限时间":"Time to first exceedance", "复电后恢复时间":"Post-outage recovery time",
+  "全楼宿舍断电开窗（0.6 ACH 假设）":"All dorm rooms during outages (0.6 ACH assumed)",
+  "全楼外窗水平挑檐":"All window overhangs", "全楼外窗":"All exterior windows",
+  "全楼外露屋面":"All exposed roofs", "全楼阳台":"All balconies", "全楼外墙":"All exterior walls",
+  "外窗玻璃":"Window glazing", "屋面保温":"Roof insulation", "外墙保温":"Wall insulation",
+  "高反射屋面":"Reflective roof", "外遮阳":"Window overhang", "阳台遮阳":"Balcony shading",
+  "可控自然通风":"Controlled natural ventilation", "预冷":"Precooling", "复冷":"Post-outage cooling",
+  "并网屋面光伏":"Grid-tied roof PV", "桃源 11A 栋 B 座":"Taoyuan 11A Block B", "荔园 2 栋":"Liyuan Block 2",
+};
+const retrofitTerms = new RegExp(Object.keys(retrofitEnglish).join("|"),"g");
+function localizeMeasure(text) {
+  if (language !== "en" || typeof text !== "string" || !/\p{Script=Han}/u.test(text)) return text;
+  return text
+    .replace(/全楼 (\d+) 扇外窗统一采用 SHGC ([\d.]+)，各窗保留原 U 值和可见光透射率。/g,
+      "Set SHGC to $2 for all $1 windows, preserving U-values and visible transmittance.")
+    .replace(/全楼 (\d+) 个外露屋面统一加厚至 ([\d.]+) mm。/g,"Increase insulation to $2 mm on all $1 exposed roofs.")
+    .replace(/将全楼 (\d+) 个外露屋面的外表面太阳吸收率统一设为 ([\d.]+)。/g,"Set solar absorptance to $2 on all $1 exposed roofs.")
+    .replace(/全楼 (\d+) 个代表阳台的遮阳统一延伸至 ([\d.]+) m。/g,"Extend shading to $2 m on all $1 representative balconies.")
+    .replace(/全楼外墙外抹灰下增设 ([\d.]+) mm 代理保温层。/g,"Add $1 mm of proxy insulation under the exterior plaster on all walls.")
+    .replace(/全楼外窗统一增加 ([\d.]+) m 水平挑檐。/g,"Add $1 m overhangs to all exterior windows.")
+    .replace(/断电日全楼宿舍按室内外温差 ≥ ([\d.]+)°C 开窗，0.6 ACH 代理。/g,"Open dorm windows at a temperature difference ≥ $1°C during outages (0.6 ACH proxy).")
+    .replace(retrofitTerms,term=>retrofitEnglish[term]);
+}
+// Keep archived prose intact when only individual terms have translations.
+function localizedNarrative(text) {
+  const translated = localizeMeasure(text);
+  return /\p{Script=Han}/u.test(translated) ? text : translated;
+}
 const programEnglish = {
+  "提前结束优化":"Optimization ended early",
+  "剩余候选均沿已观察到的 SET 退步方向外推。":"All remaining candidates extend trends that worsened SET scores.",
   "正在准备基准":"Preparing baseline", "批次开始运行":"Batch started", "基准已就绪":"Baseline ready",
   "基准准备":"Baseline preparation", "断电基准仿真":"Baseline outage simulation", "断电候选仿真":"Candidate outage simulation",
   "全年基准仿真":"Baseline annual simulation", "全年候选仿真":"Candidate annual simulation",
@@ -92,7 +134,7 @@ const programEnglish = {
 function localizeProgramText(value) {
   if (!value || language !== "en") return value;
   if (Object.hasOwn(programEnglish,value)) return programEnglish[value];
-  return value
+  return localizeMeasure(value)
     .replace(/^当前条件只允许 (\d+) 个不同的整栋候选，无法安排 (\d+) 轮。$/, "This case allows $1 distinct whole-building trials. Requested $2 rounds.")
     .replace(/^读取第 (\d+) 轮的结果分析$/, "Load round $1 analysis")
     .replace(/^第 (\d+) 轮结果分析$/, "Round $1 analysis")
@@ -279,7 +321,6 @@ function experimentAction({state, live, driver_active, remaining_strategies}) {
 }
 
 function render() {
-  $("usage-link").href = current ? `/usage?batch=${encodeURIComponent(current.state.study_id)}` : "/usage";
   $("dashboard").hidden = !current;
   $("empty").hidden = Boolean(current || selected);
   if (!current) return;
@@ -311,7 +352,8 @@ function render() {
   }
   const matrixActive = ["queued", "running", "stopping"].includes(current.matrix?.status);
   if (matrixActive) actionButton.disabled = true;
-  $("archive-episodes").disabled = state.status !== "completed" || current.driver_active || matrixActive;
+  $("archive-episodes").disabled = contract.case.resilience_index !== "SET" ||
+    state.status !== "completed" || current.driver_active || matrixActive;
   renderMatrix(state,contract,current.matrix,matrixActive);
   $("change-planner").disabled = !outage || Boolean(config.manual_order?.length) || !["ready","paused"].includes(state.status) || current.driver_active;
   const duration = config.outage_hours || 24;
@@ -548,13 +590,12 @@ function renderResults(step, zones, rows) {
 }
 
 function renderOutageCurve(step) {
-  const {state,contract} = current;
+  const {state} = current;
   $("outage-curve").hidden = state.kind !== "outage";
   if (state.kind !== "outage") return;
 
-  const configured = contract.case.resilience_index || contract.case.primary_metric?.split(".")[0];
-  const index = curveIndex || (["SET","HI"].includes(configured) ? configured : "air");
-  const choices = [["air","T"],["SET","SET"],["HI","HI"]];
+  const index = curveIndex || "SET";
+  const choices = [["air","T"],["SET","SET"]];
   showReportOptions("curve-index",choices,index);
   const baseline = state.baseline?.run;
   const visibleCandidate = step?.run && (step.metrics_record || step.run_result?.status === "completed" || step.phase === "completed")
@@ -614,6 +655,14 @@ function renderOutageCurve(step) {
   });
 }
 
+function annualContext(text) {
+  if (language !== "en") return text;
+  return text.replace(/^室内气温 > (.+?) °C。依据：(.+?)。( 夜间 22:00–07:00。)?$/,
+    (_,limit,source,night)=>`Indoor air > ${limit} °C. Reference: ${source === "测试依据" ? "Test reference" : source}.${night ? " Nighttime 22:00–07:00." : ""}`)
+    .replace(/^同一时刻汇总，间隔 (\d+) 分钟。(基准|候选)峰值时段起点 (.+)。$/,
+      (_,minutes,kind,start)=>`Coincident ${minutes}-minute totals. ${kind === "基准" ? "Baseline" : "Candidate"} peak starts at ${start}.`);
+}
+
 function renderAnnualResults(step,zones) {
   const {contract,initial_report:initialReport} = current;
   const config = contract.case.annual;
@@ -653,7 +702,7 @@ function renderAnnualResults(step,zones) {
     const after = initial ? before : {value:mean("candidate")};
     const card = resultCard(metric,after,before,initial,"annual-card");
     const contexts = [...new Set(readings.map(row=>(row || rows.get(""))?.context).filter(Boolean))];
-    if (contexts.length) card.append(el("p",contexts.join(" "),"annual-card-context"));
+    if (contexts.length) card.append(el("p",contexts.map(annualContext).join(" "),"annual-card-context"));
     (zonal ? zoneCards : buildingCards).push(card);
   }
 
@@ -677,10 +726,12 @@ function renderRoundReport() {
   const count = state.rounds.filter(item=>item.phase === "completed").length;
   const scope = state.kind !== "outage" ? "" : contract.measure_scope === "whole_building"
     ? t("整栋改造","Whole-building retrofits") : t("历史批次 · 局部改造","Historical batch · Local retrofits");
-  $("round-context").textContent = [t(`${count} / ${state.max_rounds} 轮已完成`,`${count} / ${state.max_rounds} rounds complete`),scope]
+  const stopNote = state.stop_reason === "declining_directions"
+    ? t("提前结束 · 剩余方向已观察到 SET 退步","Ended early · Remaining directions showed declining SET scores") : "";
+  $("round-context").textContent = [t(`${count} / ${state.max_rounds} 轮已完成`,`${count} / ${state.max_rounds} rounds complete`),scope,stopNote]
     .filter(Boolean).join(" · ");
   showReportOptions("report-round",[["0",t("初始分析","Baseline Analysis")],...state.rounds.map(item=>[
-    String(item.round),[roundLabel(item.round),item.candidate?.target?.name || item.target || item.window,status(item.phase)].filter(Boolean).join(" · "),
+    String(item.round),[roundLabel(item.round),localizeMeasure(item.candidate?.target?.name || item.target || item.window),status(item.phase)].filter(Boolean).join(" · "),
   ])],String(number));
   $("replay-round").hidden = state.kind !== "outage" || (!step?.option_id && typeof step?.shgc !== "number") ||
     !["completed","cancelled","failed"].includes(state.status);
@@ -706,7 +757,7 @@ function renderRoundReport() {
     t("基准结果就绪后会展示初始分析。","The baseline analysis will appear once results are ready."));
   const waiting = step?.phase === "cancelled" ? t("本轮已停止。","This round was stopped.") : t("等待本轮数据分析。","Waiting for this round’s analysis.");
   const conclusion = step ? step.assessment || comparisonText || waiting : baselineConclusion;
-  const analysis = append(el("section",null,"report-section"),el("h3",t("数据分析结论","Analysis and Findings")),markdownBlock(conclusion));
+  const analysis = append(el("section",null,"report-section"),el("h3",t("数据分析结论","Analysis and Findings")),markdownBlock(localizedNarrative(conclusion)));
   const plan = step;
   const target = plan?.window || contract.case.window || contract.target?.name;
   const shgc = plan?.shgc ?? plan?.variant?.shgc;
@@ -720,13 +771,13 @@ function renderRoundReport() {
     const actual = verified?.value ?? parameter.value;
     const scale = parameter.name === "thickness" ? 1000 : 1;
     const unit = scale === 1000 ? "mm" : parameter.unit === "1" ? "" : parameter.unit;
-    const before = Number.isFinite(parameter.baseline_max)
+    const before = parameter.baseline == null ? t("无统一控制", "No common control") : Number.isFinite(parameter.baseline_max)
       ? `${format(parameter.baseline * scale)}–${format(parameter.baseline_max * scale)}`
       : format(parameter.baseline * scale);
     const values = `${before} → ${format(actual * scale)} ${unit}`.trim();
     const {name,zone,count,represented_count:represented} = plan.candidate.target;
     const coverage = count ? t(`${verified?.target_count ?? count} 个模型对象`, `${verified?.target_count ?? count} modeled objects`) : "";
-    strategy.append(el("strong", [t(...labels),name || plan.target,zone,coverage,values].filter(Boolean).join(" · ")));
+    strategy.append(el("strong", [t(...labels),localizeMeasure(name || plan.target),localizeMeasure(zone),coverage,values].filter(Boolean).join(" · ")));
     if (represented && represented !== count) {
       strategy.append(el("p",t(`按登记模型的楼层倍率，代表 ${represented} 个阳台。`, `Represents ${represented} balconies across all floors.`),"evidence"));
     }
@@ -742,7 +793,7 @@ function renderRoundReport() {
   } else if (plan?.measure_type === "roof_insulation") {
     const verified = plan.build?.verification?.roof_insulation;
     const thickness = verified?.solver?.thickness_m ?? plan.parameter.value;
-    strategy.append(el("strong",`${t("屋面保温","Roof insulation")} · ${plan.target} · ${format(plan.parameter.baseline * 1000)} → ${format(thickness * 1000)} mm`));
+    strategy.append(el("strong",`${t("屋面保温","Roof insulation")} · ${localizeMeasure(plan.target)} · ${format(plan.parameter.baseline * 1000)} → ${format(thickness * 1000)} mm`));
     if (verified?.solver) {
       const {construction,previous_construction_users_unchanged:otherSurfaces} = verified.solver;
       strategy.append(el("p",t(`IDF 构造 ${construction}。原构造的其他 ${otherSurfaces} 个表面保持原样。`,
@@ -750,9 +801,9 @@ function renderRoundReport() {
     }
   } else if (plan?.measure_type === "window_glazing") {
     const actual = plan.build?.verification?.glazing?.[0]?.after?.shgc ?? plan.parameter.value;
-    strategy.append(el("strong",`${t("外窗改造","Window retrofit")} · ${plan.target} · SHGC ${format(plan.parameter.baseline)} → ${format(actual)}`));
+    strategy.append(el("strong",`${t("外窗改造","Window retrofit")} · ${localizeMeasure(plan.target)} · SHGC ${format(plan.parameter.baseline)} → ${format(actual)}`));
   } else if (typeof shgc === "number") {
-    strategy.append(el("strong",`${step ? "" : t("首轮假设 · ","First-round hypothesis · ")}${target || t("外窗玻璃","Exterior glazing")} · SHGC ${format(shgc)}`));
+    strategy.append(el("strong",`${step ? "" : t("首轮假设 · ","First-round hypothesis · ")}${localizeMeasure(target) || t("外窗玻璃","Exterior glazing")} · SHGC ${format(shgc)}`));
   }
   if (plan?.test) {
     const v = plan.verification_result;
@@ -766,13 +817,21 @@ function renderRoundReport() {
     }
     strategy.append(el("p", proof.join(" · "), "test-result"));
   }
-  if (plan?.hypothesis) strategy.append(markdownBlock(plan.hypothesis));
-  if (plan?.reason) strategy.append(markdownBlock(plan.reason));
+  if (plan?.hypothesis) strategy.append(markdownBlock(localizedNarrative(plan.hypothesis)));
+  if (plan?.reason) strategy.append(markdownBlock(localizedNarrative(plan.reason)));
   if (!plan?.reason && !plan?.measure_type && typeof shgc !== "number") {
     const hasOptions = contract.candidates?.length || contract.strategies?.length || contract.variants?.length;
     strategy.append(el("p",!step && baselineReady && hasOptions ? initialHypothesis(state.baseline,contract) : t("等待实验方案。","Waiting for an experiment plan.")));
   }
-  if (!step && contract.unavailable_building_measures?.length) {
+  if (!step && contract.capabilities?.length) {
+    const list = el("details");
+    list.append(el("summary", t("整栋措施与适用条件", "Whole-building eligibility")));
+    for (const row of contract.capabilities) {
+      const result = row.enabled ? t(`${row.option_ids.length} 档`, `${row.option_ids.length} settings`) : row.reason;
+      list.append(el("p", [t(...row.labels),result,row.caution].filter(Boolean).join(" · "), "evidence"));
+    }
+    strategy.append(list);
+  } else if (!step && contract.unavailable_building_measures?.length) {
     const labels = {"window_glazing":t("全楼外窗","All exterior windows"),
                     "roof_insulation":t("全楼屋面保温","Whole-building roof insulation"),
                     "balcony_shading":t("全楼阳台遮阳","Whole-building balcony shading")};
@@ -823,14 +882,14 @@ function paintActivityEvent(details) {
   const {event} = record;
   const summary = language === "en" && event.title === "读取 Baseline 结果" ?
     baselineSummaryEn(event.payload,current?.contract.case || {}) : "";
-  const text = summary || (streamedKinds.has(event.kind) ? event.text : localizeProgramText(event.text)) || "";
+  const text = summary || (streamedKinds.has(event.kind) ? localizedNarrative(event.text) : localizeProgramText(event.text)) || "";
   if (record.text === text) return;
   record.text = text;
   const body = details.lastElementChild;
   body.replaceChildren();
   if (text) body.append(markdownBlock(text));
   if (event.payload !== undefined) {
-    body.append(el("pre",JSON.stringify(event.payload,null,2),"activity-data"));
+    body.append(el("pre",JSON.stringify(event.payload,(_,value)=>localizeMeasure(value),2),"activity-data"));
   }
 }
 
@@ -1006,6 +1065,15 @@ async function getOptions() {
   return options;
 }
 
+function supportedSearchGoal(view) {
+  const goal = field("search_goal").value;
+  if (!view.search_goals?.includes(goal)) {
+    throw new Error(t("当前工作台后端版本较旧。请重启工作台服务并刷新页面后再创建批次。",
+      "The workbench server is out of date. Restart it and refresh this page before creating a batch."));
+  }
+  return goal;
+}
+
 function setOptions(select, rows, selectedValue) {
   select.replaceChildren(...rows.map(([value,label]) => new Option(label,value)));
   if (rows.some(([value])=>value===selectedValue)) select.value=selectedValue;
@@ -1032,8 +1100,8 @@ function showMetricOptions() {
       "Zones are weighted equally. Each zone’s heat burden is the mean of these five terms:")),
     el("span",t("超限度时 / (10 × H)；超限时长 / H；max(0, 断电峰值 − 阈值) / 10；max(0, H − 首次超限时间) / H；复电后恢复时间 / 72。",
       "Degree-hours / (10 × H); exceedance duration / H; max(0, peak − threshold) / 10; max(0, H − time to first exceedance) / H; recovery time / 72.")),
-    el("span",t("H 是断电小时数。阈值为 HI 32.2 °C、SET 30 °C。观测窗内未超限按 H 计，复电后 72 小时内未恢复按 72 小时计。",
-      "H is the outage duration in hours. Thresholds are HI 32.2 °C and SET 30 °C. No exceedance is counted at H, and no recovery within 72 h is counted at 72 h.")));
+    el("span",t("H 是断电小时数。SET 阈值为 30 °C。观测窗内未超限按 H 计，复电后 72 小时内未恢复按 72 小时计。",
+      "H is the outage duration in hours. The SET threshold is 30 °C. No exceedance is counted at H, and no recovery within 72 h is counted at 72 h.")));
   formula.id = "resilience-formula";
   formula.setAttribute("role","tooltip");
   $("metric-options").replaceChildren(...choices,append(el("span",null,"metric-with-formula"),score,formula));
@@ -1105,13 +1173,26 @@ function formError(error) {
   $("form-error").hidden = !error;
 }
 
+let modelOptions = [];
+function showApplicableOptions() {
+  const scenario = {scenario:"outage", outage_date:field("outage_date").value,
+                    start_hour:Number(field("start_hour").value), outage_hours:Number(field("outage_hours").value)};
+  const applicable = modelOptions.filter(o => !o.required || (!checked("annual_group").length &&
+    Object.entries(o.required).every(([k,v])=>scenario[k]===v)));
+  $("manual-options").replaceChildren(...applicable.map(({id,parameter:p,labels}) =>
+    el("p", [labels ? t(...labels) : "",id,p.name + " " + p.value + (p.unit === "1" ? "" : " " + p.unit)]
+       .filter(Boolean).join(" · "))));
+}
+
 async function loadTargets() {
+  modelOptions = [];
+  $("manual-options").replaceChildren();
   const request = ++modelRequest;
   const model = options.models.find(item=>item.id===field("baseline").value);
   if (!model) return;
-  setOptions(field("weather_id"),options.weather.map(item=>[item.id,`${item.model_title} · ${item.name}`]),model.weather_id);
+  setOptions(field("weather_id"),options.weather.map(item=>[item.id,`${localizeMeasure(item.model_title)} · ${item.name}`]),model.weather_id);
   const weather = options.annual_weather;
-  setOptions(field("annual_weather"),weather.map(item=>[item.id,`${item.model_title} · ${item.name}`]),
+  setOptions(field("annual_weather"),weather.map(item=>[item.id,`${localizeMeasure(item.model_title)} · ${item.name}`]),
              weather.find(item=>item.id.startsWith(`annual/${model.model_id}/`))?.id);
   field("outage_date").value = model.model_id.startsWith("taoyuan") ? "2026-08-09" : model.model_id.startsWith("liyuan") ? "2023-07-26" : "";
   $("zone-options").replaceChildren();
@@ -1123,8 +1204,8 @@ async function loadTargets() {
     const query = new URLSearchParams({model_id:model.model_id, revision:model.revision});
     const data = await api(`/api/targets?${query}`);
     if (request !== modelRequest) return;
-    $("manual-options").replaceChildren(...(data.options || []).map(({id,parameter:p}) =>
-      el("p", id + " · " + p.name + " " + p.value + (p.unit === "1" ? "" : " " + p.unit))));
+    modelOptions = data.options || [];
+    showApplicableOptions();
     const preferred = data.zones.find(zone=>zone === "TZ_F05_B518" || zone === "TZ_F09_R03");
     const sorted = preferred ? [preferred, ...data.zones.filter(zone=>zone !== preferred)] : data.zones;
     $("bedroom-options").replaceChildren();
@@ -1158,13 +1239,14 @@ async function openCreate(seed=null) {
   field("description").value = "";
   $("create-dialog").showModal();
   try {
-    const view = await getOptions();
+    options = await api("/api/options");
+    const view = options;
+    supportedSearchGoal(view);
     const pinned = c && view.models.find(m=>m.model_id===c.model_id && m.revision===c.revision);
     if (seed && !pinned) throw new Error(t("找不到来源模型版本。","Source model revision is unavailable."));
-    setOptions(field("baseline"),view.models.map(row=>[row.id,`${row.title} · ${row.revision}`]),
+    setOptions(field("baseline"),view.models.map(row=>[row.id,`${localizeMeasure(row.title)} · ${row.revision}`]),
                pinned?.id || view.models.findLast(row=>row.model_id.startsWith("taoyuan"))?.id);
     setOptions(field("planner"),[["reference",referenceStrategy()],...view.planners.map((m,i)=>[String(i),`${m.model} · ${m.profile}`])]);
-    field("resilience_index").value = c?.resilience_index || "SET";
     const existing = seed ? [] : checked("annual_group");
     $("annual-groups").replaceChildren(...Object.entries(view.annual_groups)
       .map(([key,label])=>checkbox("annual_group",key,t(label,annualGroupLabels[key] || label),existing.includes(key))));
@@ -1177,6 +1259,7 @@ async function openCreate(seed=null) {
         syncSelect(field(name));
       }
       field("outage_date").value = c.outage_date;
+      showApplicableOptions();
       for (const zone of form.querySelectorAll('input[name="zone"]')) zone.checked=c.zones.includes(zone.value);
       selectedZonesChanged();
       if (checked("zone").length!==c.zones.length || !field("weather_id").value) {
@@ -1201,10 +1284,11 @@ form.onsubmit = async (event) => {
     const payload = {description:field("description").value.trim(),model_id:model.model_id,revision:model.revision,weather_id:field("weather_id").value,
                      outage_date:field("outage_date").value,start_hour:field("start_hour").value,
                      outage_hours:Number(field("outage_hours").value),zones,
-                     feedback:field("feedback").value, planner_failure:field("planner_failure").value,
+                     feedback:field("feedback").value, search_goal:supportedSearchGoal(options),
+                     planner_failure:field("planner_failure").value,
                      memory_keys:field("memory_keys").value.trim().split(/\s+/).filter(Boolean),
                      manual_order:field("manual_order").value.trim().split(/\s+/).filter(Boolean),
-                     max_rounds:Number(field("max_rounds").value),resilience_index:field("resilience_index").value,
+                     max_rounds:Number(field("max_rounds").value),resilience_index:"SET",
                      report_metrics:checked("report_metric"),
                      policy:modelOption?"model":"reference",...modelOption,annual:makeAnnualSettings()};
     const result = await api("/api/batches",payload);
@@ -1223,6 +1307,37 @@ async function control(action, id) {
     if (id === selected) showError("action-error",error.message);
   }
 }
+
+// Reuse the standalone, server-rendered usage report without leaking table styles.
+const usageDialog = $("usage-dialog");
+const usageRoot = $("usage-body").attachShadow({mode:"open"});
+for (const href of ["/style.css","/usage.css"]) {
+  const sheet = document.createElement("link");
+  sheet.rel = "stylesheet";
+  sheet.href = href;
+  usageRoot.append(sheet);
+}
+const report = document.createElement("div");
+usageRoot.append(report);
+let usageRequest;
+async function loadUsage() {
+  usageRequest?.abort();
+  const request = usageRequest = new AbortController();
+  report.textContent = "Loading usage…";
+  try {
+    const response = await fetch("/usage?batch="+encodeURIComponent(selected || ""),{signal:request.signal});
+    if (!response.ok) throw new Error();
+    const page = new DOMParser().parseFromString(await response.text(),"text/html");
+    const content = page.querySelector(".usage-report");
+    if (!content) throw new Error();
+    if (!request.signal.aborted) report.replaceChildren(content);
+  } catch {
+    if (!request.signal.aborted) report.textContent = "Usage unavailable. Select Refresh to retry.";
+  }
+}
+$("usage-link").onclick = () => { usageDialog.showModal(); loadUsage(); };
+$("usage-refresh").onclick = loadUsage;
+usageDialog.onclose = () => usageRequest?.abort();
 
 const manageDialog = $("manage-dialog");
 const deleteDialog = $("delete-batch-dialog");
@@ -1310,7 +1425,10 @@ for (const id of ["close-create","cancel-create"]) $(id).onclick = () => $("crea
 field("baseline").onchange = loadTargets;
 $("zone-filter").oninput = filterZones;
 $("zone-options").onchange = selectedZonesChanged;
-$("annual-groups").onchange = updateAnnual;
+$("annual-groups").onchange = () => {updateAnnual(); showApplicableOptions();};
+for (const name of ["outage_date","start_hour","outage_hours"]) {
+  field(name).addEventListener("change",showApplicableOptions);
+}
 activityContainer.onscroll = updateJump;
 activityContainer.addEventListener("toggle",updateJump,true);
 new ResizeObserver(updateJump).observe(activityContainer);
@@ -1467,8 +1585,8 @@ $("read-confirmation").onclick = async () => {
     const base = data.rows.find(row => !row.parameters.length);
     for (const row of data.rows) {
       const name = row.parameters.map(p=>p.unit === "m" ? format(p.value*1000, "mm") : "SHGC "+format(p.value)).join(" + ") || t("基准","Baseline");
-      const score = key => format(row.scores[key]) + (row === base ? "" : " ("+delta(row.scores[key]-base.scores[key])+")");
-      note.append(el("p",`${name} · HI ${score("HI")} · SET ${score("SET")} · ${t("最高室温","Peak air")} ${format(row.air_peak_c)} °C`));
+      const score = format(row.scores.SET) + (row === base ? "" : " ("+delta(row.scores.SET-base.scores.SET)+")");
+      note.append(el("p",`${name} · SET ${score} · ${t("最高室温","Peak air")} ${format(row.air_peak_c)} °C`));
     }
     note.append(el("p",data.path));
   } catch (error) { if (id === selected) note.textContent = error.message; }

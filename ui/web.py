@@ -8,6 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
 from time import monotonic, sleep
+from typing import get_args
 from urllib.parse import parse_qs, urlsplit
 
 from ..energyplus.catalog import ModelError, get_model, read_json, read_revision, valid_id
@@ -20,11 +21,12 @@ from ..research.activity import activity_after
 from ..research.compare_fidelity import latest_confirmed
 from ..research.memory import archive
 from ..research import matrix_job
+from ..research.design_space import capabilities
 from ..research.retrofit_options import frozen_options
 from ..research.application import active_glazing_job, study_status
 from ..research.outage_catalog import ANNUAL_GROUPS, METRICS, annual_inventory, inventory, selectable_zones
 from ..research.outage_curve import batch_outage_curve
-from ..research.outage_study import (FINAL, configure_planner, create_batch, drive_batch, extend_batch,
+from ..research.outage_study import (FINAL, OutageSettings, configure_planner, create_batch, drive_batch, extend_batch,
                                     remaining_strategies, replay_round, stop_batch)
 from ..research.store import require_visible_study, study_path
 from ..research.study_scores import annual_rows, baseline_analysis
@@ -307,12 +309,17 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                 return self.reply(200, {"models": models, "weather": [data for _, data in weather.values()],
                                         "annual_weather": [data for _, data in annual_inventory(weather).values()],
                                         "annual_groups": ANNUAL_GROUPS,
-                                        "metrics": list(METRICS.values()), "planners": [vars(choice) for choice in list_chat_models()]})
+                                        "search_goals": get_args(OutageSettings.model_fields["search_goal"].annotation),
+                                        "metrics": [row for key, row in METRICS.items() if key.startswith("SET.")],
+                                        "planners": [vars(choice) for choice in list_chat_models()]})
             if url.path == "/api/targets":
                 values = parse_qs(url.query)
                 model = get_model(values.get("model_id", [None])[0], values.get("revision", [None])[0])
-                options = [{"id": o["id"], "parameter": o["parameter"]} for o in frozen_options(model)]
-                return self.reply(200, {"zones": selectable_zones(model), "options": options})
+                all_options = frozen_options(model)
+                options = [{**{k:o[k] for k in ("id", "parameter", "labels", "type")},
+                            "required":o["target"].get("required_scenario")} for o in all_options]
+                return self.reply(200, {"zones": selectable_zones(model), "options": options,
+                                        "capabilities": capabilities(all_options, all_options)})
             if url.path == "/api/batches":
                 include_deleted = parse_qs(url.query).get("include_deleted") == ["1"]
                 return self.reply(200, {"batches": batches(include_deleted=include_deleted)})
@@ -330,7 +337,7 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                 if match[2] == "outage-curve":
                     query = parse_qs(url.query)
                     return self.reply(200, batch_outage_curve(match[1], int(query.get("round", ["0"])[0]),
-                                                             query.get("zone", [""])[0], query.get("index", ["air"])[0]))
+                                                             query.get("zone", [""])[0], query.get("index", ["SET"])[0]))
             self.reply(404, {"error": "找不到该页面。"})
         except FileNotFoundError as error:
             self.reply(404, {"error": str(error)})

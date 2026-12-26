@@ -107,7 +107,7 @@ def collect(before_path, after_path):
         t0, t1, t2 = datetime(2026, 8, 9), datetime(2026, 8, 10), datetime(2026, 8, 13)
         scores = [score_resilience(conn, ["Test Cell"], t0, t1, t2, "outage") for conn in (before, after)]
         return {"nodes_min_max_before_after": nodes, "zone_peak_c_before_after": [max(x) for x in temperatures],
-                "test_cell_HI_SET_before_after": scores}
+                "test_cell_SET_before_after": scores}
 
 
 def main():

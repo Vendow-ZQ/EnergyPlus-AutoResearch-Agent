@@ -137,12 +137,9 @@ export function installContext({api,t,el,selected,navigate,transfer}) {
       el("p",campaign.zones.join(", ")),
       el("p",t("各日期单独对照未改造基准。表中为 10 分钟步长初筛增分，粗体下行是已有的 1 分钟复核增分。不同日期来自同一建筑，不能视作独立建筑样本。",
         "Each date uses its own baseline. The first line shows 10-minute screening gains. Bold values below are 1-minute checks where available. Dates share a building."),"context-note"));
-    const picker=el("select");
-    picker.setAttribute("aria-label",t("选择综合指标","Select score"));
-    for(const k of ["HI","SET"]) picker.add(new Option(k,k));
     const result=el("div",null,"contrast-scroll");
     function paint() {
-      const index=picker.value;
+      const index="SET";
       const table=el("table");
       const header=el("tr");
       header.append(el("th",t("措施","Intervention")),...events.map(e=>el("th",e.date+" "+String(e.hour).padStart(2,"0")+":00")),
@@ -179,10 +176,8 @@ export function installContext({api,t,el,selected,navigate,transfer}) {
       });
       result.replaceChildren(...summaries,table);
     }
-    picker.onchange=paint;
-    host.append(picker,result,el("p",t("改善场次按初筛统计。交互项 = 组合增分 − 玻璃单项增分 − 屋面单项增分。只描述综合分的非加和性。","Positive counts use screening scores. Interaction = joint gain − glazing gain − roof gain. This measures non-additivity on the score scale only."),"context-note"),
+    host.append(result,el("p",t("改善场次按 SET 初筛统计。交互项 = 组合增分 − 玻璃单项增分 − 屋面单项增分。只描述综合分的非加和性。","Positive counts use screening SET scores. Interaction = joint gain − glazing gain − roof gain. This measures non-additivity on the score scale only."),"context-note"),
       el("p",events.map(e=>e.date+" · "+e.batch).join(" / "),"evidence"));
-    enhanceSelect(picker);
     paint();
     return host;
   }
@@ -233,6 +228,7 @@ export function installContext({api,t,el,selected,navigate,transfer}) {
         select.onchange();
       } else body.append(el("p",t("还没有满足核验条件的已完成批次。","No completed batches have passed this audit.")));
       const reasons={outside_audit_scope:t("局部改造、全年或旧版口径","Local, annual or legacy scope"),
+        legacy_index:t("历史 HI 批次","Historical HI batch"),
         masked:t("隐藏反馈","Masked feedback"),not_completed:t("未完成","Not completed"),
         audit_failed_or_busy:t("核验失败或正在写入","Audit failed or busy")};
       const details=add(el("details",null,"excluded"),el("summary",t("未纳入批次","Excluded batches")+" · "+skipped.length));

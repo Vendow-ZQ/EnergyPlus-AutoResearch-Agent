@@ -19,6 +19,7 @@ from ..metrics.retrofit_evaluation import evaluation_input, resilience_deltas
 from ..workspace import candidate_lock, fingerprint, tree_digest, workspace_path
 from .outage_catalog import METRIC_NAMES
 from . import experiment_design as design
+from .retrofit_options import decision_pool
 from .store import require_visible_study, study_path
 from .study_scores import outage_rows, resilience_score
 
@@ -201,14 +202,18 @@ def audit_batch(study_id):
             brief["degree_hours"] = {v["zone"]: v["candidate"] for v in row.get("metrics", [])
                                      if v["id"].endswith(".degree_hours_c_h")}
         if state["status"] == "completed" and len(prior) != state["max_rounds"]:
-            issues.append("Completed count differs from budget.")
+            remaining, deferred = decision_pool(contract, state["rounds"])
+            if (len(prior) > state["max_rounds"] or state.get("stop_reason") != "declining_directions"
+                    or remaining or not deferred):
+                issues.append("Completed count differs from budget without a verified early stop.")
         return {"study_id": study_id, "status": state["status"], "budget": state["max_rounds"],
                 "contract_sha256": fingerprint(folder / "contract.json"), "context_sha256": context_digest(contract, baseline),
                 "baseline_metrics": location, "completed": len(prior), "unique_completed": len({r["option_id"] for r in prior}),
                 "measures": Counter(r["measure_type"] for r in prior), "remaining": sorted(options.keys() - seen),
                 "next_option": state.get("next_hypothesis", {}).get("option_id"),
                 "elapsed_s": (datetime.fromisoformat(trace["last_event"]) - datetime.fromisoformat(state["created_at"])).total_seconds(),
-                "issues": issues, "rounds": rows, **trace}
+                "issues": issues, "rounds": rows,
+                **({"stop_reason": state["stop_reason"]} if "stop_reason" in state else {}), **trace}
 
 
 def thermal_rows(study_id, report):
@@ -226,7 +231,7 @@ def thermal_rows(study_id, report):
         window = (t0 - timedelta(hours=24), t2)
         with open_outputs(run.artifact_paths()[0]) as db:
             air = {zone: values["air"] for zone, _, values in thermal_series(db, run.zones, window, index="air")}
-            for zone, times, series in thermal_series(db, run.zones, window, index=None):
+            for zone, times, series in thermal_series(db, run.zones, window):
                 row = {"study": study_id, "round": step.get("round", 0), "zone": zone,
                        "option": step.get("option_id", "baseline"), "measure": step.get("measure_type", "baseline"),
                        "value": step.get("parameter", {}).get("value"), "unit": step.get("parameter", {}).get("unit")}
@@ -246,7 +251,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("study_id")
     parser.add_argument("--thermal-csv", action="store_true",
-                        help="Recompute HI/SET and air temperatures from SQL for the completed study.")
+                        help="Recompute SET and air temperatures from SQL for the completed study.")
     args = parser.parse_args()
     try:
         report = audit_batch(args.study_id)

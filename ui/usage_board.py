@@ -39,16 +39,24 @@ def development(rows):
 def campaign(item):
     name = escape(item["name"])
     batches = item["batches"]
-    count = sum(len(b["trajectory"]) for b in batches)
+    count = sum(b["rounds"] for b in batches)
     text = f'<h2>跨批次学习 · {name}</h2><section><h3>{len(batches)} 批 · {count} 轮 · 本地策略</h3>'
-    text += table("批次 经验来源 轮数 逐轮平均ΔHI 最佳ΔHI 同方案ΔSET 决策及写盘(ms) Token",
-                  [[f"B{b['batch']:02}", " + ".join(f"B{k:02}" for k in b["parents"]) or "隔离",
-                    len(b["trajectory"]), f"{b['auc']:+.3f}", f"{b['best']['delta']['HI']:+.3f}",
-                    f"{b['best']['delta']['SET']:+.3f}", f"{b['decision_and_io_s']*1000:.1f}", b["tokens"]]
-                   for b in batches])
-    text += "<p>10 分钟初筛。每轮保留迄今 HI 最高的方案，可保留原基准。物理求解在同工况组间共享，决策只读取所选方案。</p>"
-    if batches:
-        text += "<details open><summary>逐轮最优 HI 增分</summary>"+table(
+    labels = "批次 经验来源 轮数"
+    if item["uses_set"]:
+        labels += " 平均最佳SET增分 最终最佳SET增分"
+    rows = []
+    for batch in batches:
+        parents = " + ".join(f"B{k:02}" for k in batch["parents"]) or "隔离"
+        row = [f"B{batch['batch']:02}", parents, batch["rounds"]]
+        if item["uses_set"]:
+            row.extend([f"{batch['auc']:+.3f}", f"{batch['best']:+.3f}"])
+        rows.append(row+[f"{batch['decision_and_io_s']*1000:.1f}", batch["tokens"]])
+    text += table(labels+" 决策及写盘(ms) Token", rows)
+    if not item["uses_set"]:
+        text += "<p>旧目标的实验归档。保留用时及已有 SET 复核。</p>"
+    if batches and item["uses_set"]:
+        text += "<p>10 分钟初筛。每轮保留迄今 SET 综合分最高的方案，也可保留原基准。</p>"
+        text += "<details open><summary>逐轮最优 SET 增分</summary>"+table(
             "批次 "+" ".join(f"第{i+1}轮" for i in range(len(batches[0]["trajectory"]))),
             [[f"B{b['batch']:02}"]+[f"{v:+.3f}" for v in b["trajectory"]] for b in batches])+"</details>"
     if item["review"]:
@@ -62,8 +70,8 @@ def campaign(item):
                 f"{p['solver_s']:.1f}"] for (d,h),p in zip(item["events"], item["panels"])])
         text += "<p>每个工况含一个基准和八个候选。累计时间相加各进程的求解时间。Web 基准准备另计。</p>"
     if item["full"]:
-        text += "<h2>1 分钟原步长复核</h2>"+table("提名批次 ΔHI ΔSET 计算方式 用时(s)",
-                [[f"B{r['batch']:02}", f"{r['delta']['HI']:+.3f}", f"{r['delta']['SET']:+.3f}",
+        text += "<h2>1 分钟原步长复核</h2>"+table("提名批次 ΔSET 计算方式 用时(s)",
+                [[f"B{r['batch']:02}", f"{r['delta']:+.3f}",
                   {True:"复用",False:"新求解",None:"保留基准"}[r["reused"]], f"{r['elapsed_s']:.1f}"] for r in item["full"]])
     return text+"</section>"
 
@@ -80,7 +88,10 @@ def duration(seconds):
 
 def tokens(row, field):
     if not row["requests"]:
-        return "—"
+        return "0" if row["elapsed_s"] is not None else "—"
+    if row.get("estimated_totals") and field != "cached_input":
+        partial = row["coverage"] + row["estimated_calls"] < row["requests"]
+        return f'≈{row["estimated_totals"][field]:,}' + (" (partial)" if partial else "")
     if row[field] is None:
         return "Not reported"
     partial = row["coverage"] < row["requests"]
@@ -103,15 +114,21 @@ def usage_detail(item, expanded):
     def cells(row):
         return [duration(row["elapsed_s"]), duration(row["model_s"]), duration(row["simulation_s"]),
                 tokens(row, "total"), tokens(row, "input"), tokens(row, "output"), tokens(row, "cached_input"),
-                f'{row["coverage"]} / {row["requests"]}', row["retries"]]
+                f'{row["coverage"]} / {row["requests"]}', row.get("estimated_calls", 0), row["retries"]]
 
     rows = [["Batch total", *cells(item)]]
     for row in item["rounds"]:
         n = row["round"]
         label = {0: "Baseline", -1: "Next proposal"}.get(n, f"Round {n}")
         rows.append([label, *cells(row)])
-    body = table("Stage Active Model Simulation Tokens Input Output Cached Reported/Calls Retries", rows)
-    return '<details class="panel"' + (" open" if expanded else "") + ">" + summary + body + "</details>"
+    body = table("Stage Active Model Simulation Tokens Input Output Cached Reported/Calls Estimated Retries", rows)
+    if item.get("estimated_calls"):
+        methods = escape(", ".join(item["estimate_methods"]))
+        reported = f'{item["total"]:,}' if item["total"] is not None else "none"
+        body += (f'<p class="meter-note">Provider-reported tokens: {reported}. '
+                 f'≈ includes {item["estimated_calls"]} locally estimated calls ({methods}). '
+                 'Estimates use visible text only and are not billing counts.</p>')
+    return '<details class="panel"'  + (" open" if expanded else "") + ">" + summary + body + "</details>"
 
 
 def render_batches(data, selected=None):
@@ -130,13 +147,13 @@ def render_batches(data, selected=None):
 <div><strong>AutoResearch</strong><small>ENERGYPLUS</small></div></div>
 <a class="button-link" href="/">Workbench</a></header>
 <div class="heading"><div><span class="eyebrow">Experiment usage</span><h1>Time &amp; Tokens</h1></div><a class="button-link primary" href="">Refresh</a></div>
-<p class="usage-hint">Select a batch to inspect individual rounds.</p>
+<div class="usage-report"><p class="usage-hint">Active time excludes pauses. ≈ includes local estimates. A baseline without model calls uses 0 tokens.</p>
 <details class="guide"><summary>How usage is measured</summary>
 <p>Active time excludes pauses and ends at the last recorded event. Simulation includes queue time.
 Model and simulation times are part of active time.</p>
 <p>Tokens include input and output. Cached tokens are already counted in input. Reported/Calls counts requests
-with both values. Partial totals include only reported usage. A dash means no recorded activity.</p></details>
-{content}</main></body></html>"""
+with both values. Estimated counts calls with a local estimate. Partial totals exclude missing calls. A dash means no recorded activity.</p></details>
+{content}</div></main></body></html>"""
 
 
 def render(data, standalone=False):

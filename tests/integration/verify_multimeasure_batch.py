@@ -15,10 +15,10 @@ class ReproduciblePlanner(OutageDriver):
         if title == "评价与反思":
             return "已取得实际物理输出及对照指标。"
         history = evidence["history"]
-        if history:
-            prior = history[0]
+        if len(history) == 1:
+            prior = history[-1]
             if (prior["measure_type"] != "window_glazing" or not prior["metrics"]
-                    or not prior["physical_evidence"]["outputs"] or not prior["evaluation"]):
+                    or not prior["diagnostics"] or "delta" not in prior):
                 raise RuntimeError("Round 2 did not receive the first round's results.")
             if "window_glazing" not in {group["type"] for group in evidence["candidates"]}:
                 raise RuntimeError("The second decision must still have an alternative window option.")
@@ -31,15 +31,16 @@ class ReproduciblePlanner(OutageDriver):
                       if group["type"] == kind and group["target"]["name"] == name
                       for choice in group["choices"] if choice["value"] == value)
         save_json(self.folder / f"planner-input-{len(history) + 1}.json", evidence)
-        return json.dumps({"candidate_id": choice["candidate_id"], "hypothesis": "断电 HI 超限度时下降",
-                           "reason": f"检验 {kind} 的传热路径和已观察到的热暴露。"}, ensure_ascii=False)
+        return json.dumps({"candidate_id": choice["candidate_id"], "hypothesis": "断电 SET 超限度时下降",
+                           "reason": f"检验 {kind} 的传热路径和已观察到的热暴露。",
+                           "expected_delta": 1.0}, ensure_ascii=False)
 
 
 def main():
     rows, _ = inventory()
     model = next(row for row in rows if all(row[key] == value for key, value in MODEL.items()))
     batch_id = create_batch({**MODEL, "title": "B518 评价 · 整栋措施回归", "weather_id": model["weather_id"],
-                             "zones": CASE["zones"], "outage_date": CASE["outage_date"], "resilience_index": "HI",
+                             "zones": CASE["zones"], "outage_date": CASE["outage_date"], "resilience_index": "SET",
                              "max_rounds": 2})
     folder = study_path(batch_id)
     print(f"Batch evidence: {display_path(folder)}", flush=True)

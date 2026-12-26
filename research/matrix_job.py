@@ -63,7 +63,7 @@ def submit(study_id, payload):
         identity = uuid4().hex
         job = job_folder(study_id, identity)
         job.mkdir(parents=True)
-        result = dict(job_id=identity, ids=ids, criterion=case["resilience_index"], resumed_from=payload.get("resume"))
+        result = dict(job_id=identity, ids=ids, criterion="SET", resumed_from=payload.get("resume"))
         worker = launch_worker(job, result, "agent.research.matrix_job", [study_id, identity], resolve_openstudio(),
                                extra_fds=(lock.fileno(),))
         save_json(folder / "matrix.json", {"job_id": identity})

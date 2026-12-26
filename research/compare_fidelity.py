@@ -29,7 +29,8 @@ def compare(screen, full):
     order = {k: [r for r in screen["analyses"][k]["ranking"] if tuple(r) in exact] == v["ranking"]
              for k, v in full["analyses"].items()}
     return {"screen_minus_full": errors, "same_ranking_on_confirmed_set": order,
-            "max_abs_score_error": {k: max(abs(e["score_error"][k]) for e in errors.values()) for k in ("HI", "SET")},
+            "max_abs_score_error": {k: max(abs(e["score_error"][k]) for e in errors.values())
+                                    for k in exact[()]["scores"]},
             "max_abs_air_peak_c": max(e["max_abs_air_peak_c"] for e in errors.values())}
 
 
@@ -73,10 +74,11 @@ def latest_confirmed(study_id):
     contract = read_json(study_path(study_id) / "contract.json")
     options = {r["id"]: r for r in contract["candidates"]}
     rows = [dict(parameters=[options[k]["parameter"] for k in row["options"]],
-                 scores=row["scores"], air_peak_c=max(row["air_peak_c"].values()),
+                 scores={"SET": row["scores"]["SET"]}, air_peak_c=max(row["air_peak_c"].values()),
                  folder=row["folder"]) for row in report["rows"]]
     screens = read_json(paths[0])["rows"]
-    return dict(rows=rows, path=index["full"], errors=checked["max_abs_score_error"], criterion=index["criterion"],
+    return dict(rows=rows, path=index["full"], errors={"SET": checked["max_abs_score_error"]["SET"]},
+                criterion=index["criterion"],
                 screened=len(screens), screened_reused=sum(x["cache_hit"] for x in screens),
                 confirmed_reused=sum(x["cache_hit"] for x in report["rows"]))
 

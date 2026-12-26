@@ -92,6 +92,64 @@ class ResearchPipeline(TestCase):
         self.assertEqual(result["shortlist"][0]["goal"], "narrow_sign_change")
         self.assertEqual(result["untried"], 2)
 
+    def test_optimization_uses_measured_edges_and_keeps_other_directions(self):
+        from agent.research.retrofit_options import decision_pool
+
+        gap, colder, hotter = glass(.30), glass(.20), glass(.40)
+        roof = candidate("roof_insulation", {"scope":"whole_building", "object_id":"roof",
+                         "name":"roof", "members":[{"name":"R"}], "count":1}, "thickness", .075, .03, "m")
+        self.contract["case"]["search_goal"] = "improve"
+        self.contract["candidates"] += [gap, colder, hotter, roof]
+        prior = [dict(option_id=o["id"], phase="completed", score={"delta":s})
+                 for o,s in ((self.b,3), (self.a,1))]
+        choices, blocked = decision_pool(self.contract, prior)
+        self.assertEqual({o["id"] for o in choices}, {gap["id"], colder["id"], roof["id"]})
+        self.assertEqual(blocked[hotter["id"]],
+                         {"edge":self.a["id"], "comparison":self.b["id"], "outward":1})
+        for overrides in ({"search_goal":"characterize"}, {"feedback":"masked"},
+                          {"annual":{"enabled":True}}, {"manual_order":[hotter["id"]]}):
+            case = {**self.case, **overrides}
+            choices, blocked = decision_pool(dict(self.contract, case=case), prior)
+            self.assertIn(hotter, choices)
+            self.assertFalse(blocked)
+
+    def test_optimization_ends_early_if_only_declining_options_remain(self):
+        hotter = glass(.40)
+        self.contract["case"]["search_goal"] = "improve"
+        self.contract["candidates"].append(hotter)
+        d = self.driver()
+        d.state.update(status="ready", max_rounds=3, rounds=[
+            dict(round=n, option_id=o["id"], phase="completed", score={"delta":s})
+            for n,(o,s) in enumerate(((self.b,3), (self.a,1)),1)])
+        d.baseline_metrics = Mock()
+        d.plan = Mock()
+        d.run_round = Mock()
+        with patch("agent.research.outage_study.tree_digest", return_value="hash"):
+            d.drive()
+        self.assertEqual(d.state["status"], "completed")
+        self.assertEqual(d.state["stop_reason"], "declining_directions")
+        self.assertEqual(len(d.state["rounds"]), 2)
+        d.plan.assert_not_called()
+        d.run_round.assert_not_called()
+
+    def test_optimizer_rejects_a_model_choice_on_a_declining_edge(self):
+        offered, deferred = glass(.20), glass(.40)
+        self.contract["case"]["search_goal"] = "improve"
+        self.contract["planner_evidence_version"] = 4
+        self.contract["candidates"] += [offered, deferred]
+        d = self.driver()
+        d.state["rounds"] = [
+            dict(option_id=o["id"], phase="completed", round=n, parameter=o["parameter"],
+                 measure_type="window_glazing", score={"delta":s}, metrics=[])
+            for n,(o,s) in enumerate(((self.b,3), (self.a,1)),1)]
+        d.ask = Mock(return_value=json.dumps(dict(candidate_id=deferred["id"], reason="r",
+                                                   hypothesis="h", expected_delta=1)))
+        with patch("agent.research.outage_study.load_simulation_result"), self.assertRaises(ModelError):
+            d.plan()
+        evidence = d.ask.call_args.args[-1]
+        self.assertEqual([c["candidate_id"] for c in evidence["candidates"][0]["choices"]], [offered["id"]])
+        self.assertIn(deferred["id"], evidence["design"]["deferred_outward_options"])
+
     def test_verdict_checks_scores_and_zone_regressions(self):
         from agent.research.experiment_design import verify
         spec = dict(option_id="A", endpoint="outage_score_delta", threshold=0, expected_delta=2)
@@ -338,12 +396,12 @@ class ResearchPipeline(TestCase):
     def test_search_confirms_best_feasible_pair_with_ablations(self):
         from agent.research import physics_matrix as pm
         screen, full = self.root/"screen.json", self.root/"full.json"
-        save_json(screen, {"analyses": {"HI": {"ranking": [["a","b"], ["c","b"], ["c"]]}},
+        save_json(screen, {"analyses": {"SET": {"ranking": [["a","b"], ["c","b"], ["c"]]}},
                            "rows": [{"options":["a","b"],"air":{"feasible":False}},
                                     {"options":["c","b"],"air":{"feasible":True}}, {"options":["c"]}]})
         with patch.object(pm, "matrix", side_effect=[screen, full]) as compute, \
              patch.object(pm, "confirmation", return_value={}) as confirm:
-            chosen = pm.search("test", ["a","b","c"], "HI")
+            chosen = pm.search("test", ["a","b","c"])
         self.assertEqual(chosen["pair"], ["c","b"])
         self.assertEqual([c.kwargs["minutes"] for c in compute.call_args_list], [10,1])
         self.assertEqual(compute.call_args.args[1], ["c","b"])
@@ -378,7 +436,7 @@ class ResearchPipeline(TestCase):
         from agent.energyplus.simulation import RunCancelled
         root = job.job_folder("pilot","cancelled")
         root.mkdir(parents=True)
-        save_json(root/"result.json",dict(ids=[],criterion="HI"))
+        save_json(root/"result.json",dict(ids=[],criterion="SET"))
         (root/"stop").touch()
         with self.assertRaises(RunCancelled):
             check_stop(root/"stop")

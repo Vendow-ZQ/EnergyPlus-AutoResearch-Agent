@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from .design_space import capabilities
 from ..energyplus.candidates import copy_model_tree
 from ..energyplus.catalog import ModelError, get_model, read_json, read_revision
 from ..energyplus.experiment_models import build_experiment_model
@@ -34,6 +35,7 @@ from ..metrics.measure_verification import measure_diagnostics
 from ..metrics.retrofit_evaluation import evaluate_retrofit, evaluation_input
 from ..workspace import atomic_text, candidate_lock, tree_digest
 from .activity import log_event
+from .token_estimate import estimate
 from . import experiment_design as design
 from .building_summary import from_run
 from .memory import digest, snapshot as memory_snapshot
@@ -42,7 +44,8 @@ from .baselines import baseline_conditions, baseline_matches, baseline_slot, reu
 from .contracts import Identifier, Name
 from .outage_catalog import ANNUAL_GROUPS, METRICS, METRIC_NAMES, annual_inventory, inventory, selectable_windows, selectable_zones
 from .retrofit_options import (
-    available_options, build_parameters, frozen_options, planner_history, planner_options, public_option, reference_choice,
+    available_options, build_parameters, decision_pool, frozen_options, improvement_search,
+    planner_history, planner_options, public_option, reference_choice,
     selected_option, strategy_label, target_evidence, decision_history, model_card,
 )
 from .store import require_visible_study, save_json, study_path
@@ -119,6 +122,7 @@ class OutageSettings(BaseModel):
     model: str | None = Field(default=None, max_length=160)
     annual: AnnualSettings | None = None
     feedback: Literal["full", "masked"] = "full"
+    search_goal: Literal["improve", "characterize"] = "improve"
     planner_failure: Literal["pause", "reference"] = "pause"
     memory_keys: list[Identifier] = Field(default_factory=list, max_length=8)
     manual_order: list[Identifier] = Field(default_factory=list)
@@ -135,8 +139,9 @@ class OutageSettings(BaseModel):
             if len(selected) != len(self.report_metrics) or selected - (METRIC_NAMES.keys() | {"resilience_score"}):
                 raise ValueError("请选择不重复的热韧性报告指标。")
         if self.zones:
-            if self.window or self.primary_metric or not self.resilience_index or len(set(self.zones)) != len(self.zones):
-                raise ValueError("请选择 HI 或 SET 以及不重复的评价热区。具体改造对象由每轮方案决定。")
+            if self.window or self.primary_metric or len(set(self.zones)) != len(self.zones):
+                raise ValueError("请选择不重复的评价热区。具体改造对象由每轮方案决定。")
+            self.resilience_index = self.resilience_index or "SET"
             self.metrics = [f"{self.resilience_index}.{key}" for key in METRIC_NAMES]
             if self.annual and set(self.annual.bedroom_zones) - set(self.zones):
                 raise ValueError("卧室夜间评价热区须来自本批次所选热区。")
@@ -174,6 +179,10 @@ def create_batch(payload: dict) -> str:
     payload = dict(payload)
     description = payload.pop("description", None)
     settings = OutageSettings.model_validate(payload)
+    if settings.resilience_index == "HI" or any(key.startswith("HI.") for key in settings.metrics):
+        raise ModelError("新建断电批次统一使用 SET。")
+    if settings.resilience_index is None:
+        settings = settings.model_copy(update={"resilience_index": "SET"})
     if description is not None and (not isinstance(description, str) or len(description) > 160
                                     or not description.isprintable() or any(c.isalpha() and not c.isascii() for c in description)):
         raise ModelError("Use up to 160 characters in English for the batch description.")
@@ -217,17 +226,16 @@ def create_batch(payload: dict) -> str:
                   "baseline": baseline.describe(), "baseline_sha256": tree_digest(snapshot), "baseline_policy": "prepare_first",
                   "model_file": input_path(baseline, "source")[0].relative_to(snapshot).as_posix()}
         scope = settings.zones or [targets[0]["zone"]]
-        frozen["candidates"] = frozen_options(baseline)
+        discovered = frozen_options(baseline)
         frozen["measure_scope"] = BUILDING
         scenario = {"scenario": "outage", "outage_date": settings.outage_date.isoformat(),
                     "start_hour": int(settings.start_hour), "outage_hours": settings.outage_hours}
-        frozen["candidates"] = [item for item in frozen["candidates"]
+        frozen["candidates"] = [item for item in discovered
                                 if compatible_scenario(item, scenario)
                                 and (not settings.annual or compatible_scenario(item, {"scenario": "annual"}))]
-        available = {item["type"] for item in frozen["candidates"]}
+        frozen["capabilities"] = capabilities(discovered, frozen["candidates"])
         frozen["unavailable_building_measures"] = sorted(
-            {"window_glazing", "roof_insulation", "balcony_shading"} - available
-        )
+            row["type"] for row in frozen["capabilities"] if not row["enabled"])
         frozen["measure_schema"] = 1
         frozen["planner_evidence_version"] = 4
         frozen["diagnostic_outputs"] = diagnostic_outputs(frozen["candidates"], scope)
@@ -343,6 +351,7 @@ class OutageDriver:
         model = planner["model"]
         start = monotonic()
         streamed_answer = False
+        visible_output = []
         content = json.dumps(evidence, ensure_ascii=False, separators=(",", ":"))
         if self.frozen.get("planner_evidence_version", 1) >= 2:
             requests = self.folder / "requests"
@@ -360,8 +369,19 @@ class OutageDriver:
                 streamed_answer = False
                 self.activity("model_retry", title, event["text"], request_id=request_id, status="retrying")
                 return
+            if event["kind"] in {"reasoning", "answer_delta"}:
+                visible_output.append(event["text"])
             streamed_answer |= event["kind"] == "answer_delta"
             self.activity(event["kind"], title, event["text"], request_id=request_id)
+
+        turn = None
+
+        def counters():
+            usage = getattr(turn, "usage", None)
+            if usage and all(type(usage.get(k)) is int for k in ("input", "output")):
+                return dict(usage=usage)
+            return dict(usage=usage, estimate=estimate(instructions, content, "".join(visible_output))
+                        if visible_output else None)
 
         try:
             with open_model(planner["profile"], model=model, meter_usage=True) as client:
@@ -375,10 +395,10 @@ class OutageDriver:
         except (RuntimeError, ModelError, RunCancelled) as error:
             stopped = isinstance(error, RunCancelled)
             self.activity("thinking", title, "模型请求已停止。" if stopped else str(error),
-                          request_id=request_id, status="cancelled" if stopped else "failed",
+                          request_id=request_id, status="cancelled" if stopped else "failed", **counters(),
                           duration_ms=round((monotonic() - start) * 1000))
             raise
-        self.activity("thinking", title, "模型输出已接收。", request_id=request_id, status="completed", usage=getattr(turn, "usage", None),
+        self.activity("thinking", title, "模型输出已接收。", request_id=request_id, status="completed", **counters(),
                       duration_ms=round((monotonic() - start) * 1000))
         return turn.text.strip()
 
@@ -443,19 +463,24 @@ class OutageDriver:
     def choose_option(self, *, fallback=False) -> dict:
         rounds = self.state["rounds"]
         prior = completed_rounds(self.state)
-        options = available_options(self.frozen, rounds)
+        options, blocked = decision_pool(self.frozen, rounds)
         if not options:
             raise ScenarioFailed("没有未试验的候选措施。")
         zones = self.settings.zones or [self.frozen["target"]["zone"]]
         masked = self.settings.feedback == "masked"
         transfer = self.frozen.get("transfer")
+        improve = improvement_search(self.frozen)
         source = "reference"
         v4 = self.frozen.get("planner_evidence_version", 1) >= 4 and bool(self.settings.zones)
         guidance = prediction = None
-        if v4 and not masked and not self.settings.manual_order and not fallback:
+        if v4 and not masked and not self.settings.manual_order and (not fallback or improve):
             guidance = self.tool("design_experiment", design.propose,
-                                 {"round": len(rounds)+1, "completed": len(prior)},
-                                 candidates=self.frozen["candidates"], prior=prior, transfer=transfer, available=options)
+                                 {"round": len(rounds)+1, "completed": len(prior),
+                                  **({"search_goal": "improve"} if improve else {})},
+                                 candidates=self.frozen["candidates"], prior=prior,
+                                 transfer=None if fallback else transfer, available=options)
+            if blocked:
+                guidance["deferred_outward_options"] = blocked
         if self.settings.manual_order:
             number = len(prior)
             if number >= len(self.settings.manual_order):
@@ -477,6 +502,8 @@ class OutageDriver:
                         "baseline_run": {"run": run.reference, "audit": run.audit, "scenario": run.comparison_settings},
                         "baseline_metrics": baseline["metrics"], "history": history,
                         "candidates": planner_options(options, zones if detailed else None)}
+            if self.frozen.get("capabilities"):
+                evidence["cautions"] = {r["type"]:r["caution"] for r in self.frozen["capabilities"] if r.get("caution")}
             if compact:
                 evidence["building"] = model_card(self.frozen["candidates"], zones)
                 if baseline.get("geometry"):
@@ -499,6 +526,10 @@ class OutageDriver:
                                "Use negative evidence and cite the relevant option IDs in your reason. Separate a mechanism "
                                "from the measured endpoint. State a falsifier and what would change the next decision. "
                                "A missing annual run cannot establish energy savings. ")
+            if guidance and improve:
+                scope_rule += ("The objective is to improve the best measured SET score within the budget. "
+                               "Prefer testing a credible unexplored mechanism or a promising neighboring value. "
+                               "A predicted deterioration is not a reason by itself to spend another round. ")
             if detailed:
                 scope_rule += ("Use baseline_distribution for the building and evaluation_members for the specific zones. "
                                "A common final value can increase some members and decrease others. "
@@ -531,7 +562,7 @@ class OutageDriver:
                 raise PlannerUnavailable("请选择冻结清单中尚未试验的候选，并提供假设和理由。")
         else:
             order = transfer["procedural"]["priority"] if transfer and not fallback else []
-            if transfer and guidance:
+            if guidance and (transfer or improve):
                 order = [item["id"] for item in guidance["shortlist"]]
             preferred = next((o for key in order for o in options if o["id"] == key), None)
             chosen, hypothesis = reference_choice([preferred] if preferred else options, [] if masked else prior,
@@ -539,7 +570,7 @@ class OutageDriver:
             reason = (f"根据第 {prior[-1]['round']} 轮结果选择剩余候选。"
                       if prior and not masked else "按冻结清单和与基准的参数距离选案。")
             if preferred:
-                source = "transfer"
+                source = "transfer" if transfer and not fallback else "reference"
                 reason = ("Test the highest-ranked untried contrast from the frozen evidence: " +
                           guidance["shortlist"][0]["goal"] if guidance else "优先检验历史改善方案相邻的未试参数。"
                           if transfer["procedural"].get("exclude") else "复验同条件历史批次中综合分改善的方案。")
@@ -550,6 +581,8 @@ class OutageDriver:
                              "threshold": 0, "expected_delta": prediction}
             if guidance:
                 extra["design"] = guidance["shortlist"]
+        if blocked:
+            extra["deferred_outward_options"] = blocked
         return {**public_option(chosen), **extra, "planner_source": source, "round": number, "phase": "planned", "reason": reason[:1600],
                 "hypothesis": hypothesis[:1600], "candidate_id": f"{self.state['study_id']}-r{number}",
                 "run_id": "outage", "based_on": [row["round"] for row in prior]}
@@ -639,7 +672,8 @@ class OutageDriver:
     def metric_options(self, annual: bool) -> dict:
         if annual:
             return {"annual": self.settings.annual.method()}
-        return {"resilience_index": self.settings.resilience_index} if self.settings.resilience_index else {}
+        index = self.settings.resilience_index or self.settings.primary_metric.split(".")[0]
+        return {"resilience_index": index}
 
     def simulate(self, step: dict, *, baseline=False, annual=False) -> dict:
         params = self.simulation_params(step, baseline=baseline, annual=annual)
@@ -801,6 +835,10 @@ class OutageDriver:
     def run_round(self, step: dict):
         if "candidates" in self.frozen:
             chosen = selected_option(self.frozen, self.state["rounds"], step)
+            if "run" not in step and not step.get("replay_of"):
+                _, blocked = decision_pool(self.frozen, [row for row in self.state["rounds"] if row is not step])
+                if chosen["id"] in blocked:
+                    raise ScenarioFailed("历史 SET 结果已显示该参数方向在变差，停止提交候选。")
             step.update(public_option(chosen))
         if self.frozen.get("planner_evidence_version", 1) >= 4 and self.settings.zones:
             receipt = self.folder / "tests" / f"round-{step['round']}.json"
@@ -1028,6 +1066,13 @@ class OutageDriver:
             while len(completed_rounds(self.state)) < self.state["max_rounds"]:
                 self.check_cancel()
                 if not rounds or rounds[-1]["phase"] in {"completed", "cancelled", "failed"}:
+                    if "candidates" in self.frozen and not self.state.get("replay_round"):
+                        options, blocked = decision_pool(self.frozen, rounds)
+                        if not options and blocked:
+                            self.state["stop_reason"] = "declining_directions"
+                            self.activity("plan", "提前结束优化", "剩余候选均沿已观察到的 SET 退步方向外推。",
+                                          payload={"deferred_outward_options": blocked})
+                            break
                     self.state["phase"] = "reviewing_previous"
                     self.save()
                     self.review_previous()
@@ -1088,7 +1133,7 @@ def completed_rounds(state: dict) -> list[dict]:
 
 def remaining_strategies(contract: dict, state: dict) -> int:
     if "candidates" in contract:
-        return len(available_options(contract, state["rounds"]))
+        return len(decision_pool(contract, state["rounds"])[0])
     completed = {(row.get("window"), row["shgc"]) for row in completed_rounds(state) if "shgc" in row}
     if "strategies" in contract:
         return sum((option["window"], option["shgc"]) not in completed for option in contract["strategies"])
@@ -1106,6 +1151,7 @@ def restart_batch(folder: Path, state: dict, count: int) -> None:
     (folder / ".stop").unlink(missing_ok=True)
     state.update(status="ready", phase="queued", error=None, max_rounds=len(completed_rounds(state)) + count)
     state.pop("active_run", None)
+    state.pop("stop_reason", None)
     save_json(folder / "state.json", state)
 
 

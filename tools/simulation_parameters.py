@@ -39,7 +39,7 @@ ANNUAL_METHOD = {"type": "object", "properties": {
 METRIC_OPTIONS = {
     "metric_profile": {"type": "string", "enum": ["temperature", "resilience", "annual"],
                        "description": "Infer from the registered scenario when omitted."},
-    "resilience_index": {"type": "string", "enum": ["HI", "SET"], "description": "Omit to calculate both indices."},
+    "resilience_index": {"type": "string", "enum": ["SET"], "description": "Default SET for outage resilience."},
     "temperature": {"type": "object", "properties": {
         "zone": nonempty("Exact Zone Mean Air Temperature output key."),
         "threshold_c": {"type": "number", "description": "Use the paired threshold or 28 °C by default."},

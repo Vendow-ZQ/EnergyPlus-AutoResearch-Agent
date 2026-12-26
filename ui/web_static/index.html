@@ -14,10 +14,12 @@
       <div class="brand">
         <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
         <div><strong>AutoResearch</strong><small>ENERGYPLUS</small></div>
-        <button id="language-toggle" type="button" lang="en" aria-label="Switch to English">English</button>
-        <button type="button" id="context-open" data-en="Research Context">研究积累</button>
-        <a id="usage-link" class="button-link" href="/usage" target="_blank" rel="noopener" lang="en">Time &amp; Tokens</a>
+        <button id="language-toggle" type="button" lang="en" aria-label="Switch to English"><span>CH</span>/<span>EN</span></button>
       </div>
+      <nav class="workspace-tools" aria-label="研究工具" data-en-aria-label="Research tools">
+        <button type="button" id="context-open" data-en="Research Context">研究积累</button>
+        <button id="usage-link" type="button" lang="en">Time &amp; Tokens</button>
+      </nav>
       <div class="batch-controls">
         <button id="manage-batches" data-en="Manage Batches">管理批次</button>
         <button id="new-batch" type="button" class="primary" data-en="+ New Batch">＋ 新建批次</button>
@@ -110,11 +112,17 @@
     </section>
   </main>
 
-  <dialog id="context-dialog" aria-labelledby="context-title">
+  <dialog class="workspace-dialog" id="usage-dialog" aria-labelledby="usage-title">
+    <header class="dialog-header"><h2 id="usage-title">Time &amp; Tokens</h2>
+      <button type="button" id="usage-refresh" data-en="Refresh">刷新</button><form method="dialog"><button data-en="← Back">← 返回</button></form>
+    </header>
+    <div id="usage-body" lang="en" aria-live="polite"></div>
+  </dialog>
+  <dialog class="workspace-dialog" id="context-dialog" aria-labelledby="context-title">
     <header class="dialog-header">
       <div><h2 id="context-title" data-en="Research Context">研究积累</h2>
       <p data-en="Whole-building retrofits · audited outage simulations">全楼改造 · 经核验的断电仿真</p></div>
-      <form method="dialog"><button data-en="Close">关闭</button></form>
+      <form method="dialog"><button data-en="← Back">← 返回</button></form>
     </header>
     <nav class="context-tabs">
       <button id="matched" data-en="Matched trials" aria-pressed="true">同条件实验</button>
@@ -122,13 +130,13 @@
     </nav>
     <div id="context-body" aria-live="polite"></div>
   </dialog>
-  <dialog id="manage-dialog" aria-labelledby="manage-title">
-    <header class="dialog-header"><h2 id="manage-title" data-en="Manage Batches">管理批次</h2><button type="button" class="primary" id="manage-new" data-en="+ New Batch">＋ 新建批次</button></header>
+  <dialog class="workspace-dialog" id="manage-dialog" aria-labelledby="manage-title">
+    <header class="dialog-header"><h2 id="manage-title" data-en="Manage Batches">管理批次</h2><button type="button" class="primary" id="manage-new" data-en="+ New Batch">＋ 新建批次</button><form method="dialog"><button data-en="← Back">← 返回</button></form></header>
     <div class="batch-management">
       <ul id="manage-list" class="managed-batches" aria-label="实验批次" data-en-aria-label="Research batches"></ul>
       <p id="manage-feedback" class="form-error" role="status" hidden></p>
     </div>
-    <form method="dialog" class="dialog-footer"><button data-en="Close">关闭</button></form>
+
   </dialog>
   <dialog id="delete-batch-dialog" aria-labelledby="delete-batch-title">
     <form method="dialog" class="stop-form">
@@ -145,9 +153,9 @@
       <footer class="dialog-footer"><button type="button" id="cancel-delete-batch" autofocus data-en="Cancel">取消</button><button class="danger solid" type="submit" data-en="Delete Permanently">永久删除</button></footer>
     </form>
   </dialog>
-  <dialog id="create-dialog" aria-labelledby="create-title">
+  <dialog class="workspace-dialog" id="create-dialog" aria-labelledby="create-title">
     <form id="create-form">
-      <header class="dialog-header"><div><h2 id="create-title" data-en="New Research Batch">新建实验批次</h2><p data-en="Configure the baseline and evaluation scope.">设置基准条件与评价范围。</p></div><button type="button" class="icon-button" id="close-create" aria-label="关闭" data-en-aria-label="Close">×</button></header>
+      <header class="dialog-header"><div><h2 id="create-title" data-en="New Research Batch">新建实验批次</h2><p data-en="Configure the baseline and evaluation scope.">设置基准条件与评价范围。</p></div><button type="button" id="close-create" data-en="← Back">← 返回</button></header>
       <div class="form-body">
         <label><span data-en="Description (optional, in English)">用途说明（可选，英文）</span>
           <input name="description" maxlength="160" pattern="[^\p{Script=Han}]*" placeholder="e.g. Cross-batch transfer validation" autocomplete="off">
@@ -167,10 +175,7 @@
         </div>
         <fieldset>
           <legend data-en="Thermal resilience metrics">热韧性指标</legend>
-          <div class="metric-options metric-index" role="group" aria-label="热舒适指数" data-en-aria-label="Thermal comfort index">
-            <label><input type="radio" name="resilience_index" value="HI">HI</label>
-            <label><input type="radio" name="resilience_index" value="SET" checked>SET</label>
-          </div>
+          <p data-en="Standard Effective Temperature (SET)">标准有效温度（SET）</p>
           <div id="metric-options" class="metric-options" role="group" aria-label="选择报告指标" data-en-aria-label="Select report metrics"></div>
         </fieldset>
         <fieldset>
@@ -202,6 +207,7 @@
           <summary data-en="Advanced settings" >高级设置</summary>
           <div class="fields">
           <label><span data-en="Feedback">选案反馈</span><select name="feedback"><option value="full" data-en="Full">完整反馈</option><option value="masked" data-en="Hide prior outcomes">屏蔽前轮结果</option></select></label>
+          <label><span data-en="Search goal">搜索目标</span><select name="search_goal"><option value="improve" data-en="Improve SET score">优化 SET</option><option value="characterize" data-en="Map parameter response">测量参数响应</option></select></label>
           <label><span data-en="Planner failure">选案失败</span><select name="planner_failure"><option value="pause" data-en="Pause">暂停待恢复</option><option value="reference" data-en="Reference fallback">参考策略接管</option></select></label>
           <label><span data-en="Memory hashes, optional">迁移记忆哈希 · 可选</span><input name="memory_keys" placeholder="默认隔离，多个用空格分隔" data-en-placeholder="Isolated by default"></label>
           <details><summary data-en="Baseline options">基准候选 ID</summary><div id="manual-options"></div></details>

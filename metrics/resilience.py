@@ -82,12 +82,14 @@ def main_metrics(index, point, threshold, t0, t1, t2, hold_minutes, time_suffix=
     }
 
 
-def thermal_series(connection, zones: list[str], window, *, index: str | None):
+def thermal_series(connection, zones: list[str], window, *, index: str = "SET"):
     """Yield per-zone thermal series at the same resolution used for outage scoring."""
     def average(values, samples):
         return np.asarray(values, dtype=float).reshape(-1, samples).mean(axis=1)
 
-    use_set = index in (None, "SET")
+    if index not in (*THRESHOLDS, "air"):
+        raise ModelError("Select one thermal index.")
+    use_set = index == "SET"
     air_request = {zone: ("Zone Mean Air Temperature", zone, "C") for zone in zones}
     humidity_request = {zone: ("Zone Air Relative Humidity", zone, "%") for zone in zones if index != "air"}
     radiant_request = {zone: ("Zone Mean Radiant Temperature", zone, "C") for zone in zones if use_set}
@@ -123,7 +125,7 @@ def thermal_series(connection, zones: list[str], window, *, index: str | None):
             raise ModelError(f"Invalid relative humidity for {zone}.")
         humidity_10 = average(humidity, samples)
         indices = {}
-        if index != "SET":
+        if index == "HI":
             indices["HI"] = heat_index_c(air_10, humidity_10)
         if use_set:
             radiant_times, radiant, _ = readings[radiant_request[zone]]
@@ -137,7 +139,9 @@ def thermal_series(connection, zones: list[str], window, *, index: str | None):
         yield zone, times_10, indices
 
 
-def score_resilience(connection, zones: list[str], t0, t1, t2, scenario: str, *, index: str | None = None) -> dict:
+def score_resilience(connection, zones: list[str], t0, t1, t2, scenario: str, *, index: str = "SET") -> dict:
+    if index not in THRESHOLDS:
+        raise ModelError("Select one resilience index.")
     window = (t0 - timedelta(hours=24), t2)
     scores = {}
     for zone, times_10, indices in thermal_series(connection, zones, window, index=index):
@@ -150,7 +154,7 @@ def score_resilience(connection, zones: list[str], t0, t1, t2, scenario: str, *,
                                          "recovery_status", "recovery_last_confirmable", "re_exceeded")):
                         summary[field] = None
             scores[zone][key] = summary
-    return {"zones": scores, "thresholds_c": {index: THRESHOLDS[index]} if index else THRESHOLDS,
+    return {"zones": scores, "thresholds_c": {index: THRESHOLDS[index]},
             "analysis_interval_minutes": INTERVAL_MINUTES,
             "scored_event_intervals": (t1 - t0) // timedelta(minutes=INTERVAL_MINUTES),
             "event_times": {"outage_start": t0.isoformat(), "power_restored": t1.isoformat(), "observation_end": t2.isoformat()}}

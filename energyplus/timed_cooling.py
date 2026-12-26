@@ -3,7 +3,7 @@
 from datetime import date, timedelta
 
 from .catalog import ModelError, read_json
-from .envelope import field
+from .envelope import approved_revision, field
 from .inspection import input_path, read_input
 from .measure_options import candidate
 from .openstudio_edit import edit_seed
@@ -20,7 +20,7 @@ WINDOWS = {"precooling": ("2026-08-08", 21 * 60, 24 * 60), "recooling": ("2026-0
 
 def _options(kind, model, zones):
     config = read_json(CONFIG)
-    if ((model.folder.parent.name, model.folder.name) != (config["model_id"], config["revision"])
+    if (not approved_revision(model, config)
             or zones is not None and config["zone"] not in zones):
         return
     source, _ = input_path(model, "source")
@@ -116,7 +116,10 @@ def audit_diagnostics(proof, item):
     if (not is_zero(outage) or cooling["peak"] <= 0 or setpoint["peak"] != item["parameter"]["value"]
             or setpoint["minimum"] != setpoint["peak"] or available["minimum"] != 1 or not is_zero(open_window)):
         raise ModelError("Timed cooling failed the setpoint, powered-window or outage audit.")
-    return {"event_cooling_peak_w": outage["peak"], "controlled_window": window,
+    delivery = rows["EMS", EMS, window]
+    return {"event_cooling_peak_w": outage["peak"],
+            "delivery_changed_hours": delivery.get("changed_hours"),
+            "baseline_window_mean_sensible_cooling_w": delivery.get("baseline", {}).get("mean"), "controlled_window": window,
             "controlled_window_mean_sensible_cooling_w": cooling["mean"]}
 
 

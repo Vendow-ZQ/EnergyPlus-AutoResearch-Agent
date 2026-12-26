@@ -1,4 +1,4 @@
-"""Version 4 decision support. Pure functions, restricted to the supplied trial and frozen parents."""
+"""Decision support using only the supplied trial and frozen parents."""
 from collections import defaultdict
 from math import isfinite
 from statistics import median
@@ -24,14 +24,44 @@ def summarize_metrics(step):
                 annual_regressions=sum(r.get("status") == "worsened" for r in annual) if annual else None)
 
 
-def propose(values, *, candidates, prior, transfer, available):
-    """Bracket a sign change, probe an unseen family, or extend a successful dose series."""
+def observed_deltas(prior, transfer):
     observed = defaultdict(list)
     for fact in (transfer or {}).get("semantic", []):
         observed[fact["id"]].append(fact["median_delta"])
     for step in prior:
         if finite(step.get("score", {}).get("delta")):
             observed[step["option_id"]].append(step["score"]["delta"])
+    return observed
+
+
+def declining_directions(candidates, prior, transfer, available):
+    """Defer extrapolation beyond a declining measured edge of the same parameter."""
+    observed = observed_deltas(prior, transfer)
+    series = defaultdict(list)
+    tolerance = 1e-6
+    for option in candidates:
+        scores = observed.get(option["id"])
+        if scores and max(scores) - min(scores) <= tolerance:
+            series[family(option)].append((option["parameter"]["value"], median(scores), option["id"]))
+    blocked = {}
+    for key, points in series.items():
+        if len({p[0] for p in points}) < 2:
+            continue
+        ordered = sorted(points)
+        for outer, inner, direction in ((ordered[0], ordered[1], -1), (ordered[-1], ordered[-2], 1)):
+            if outer[0] == inner[0] or outer[1] >= inner[1] - tolerance:
+                continue
+            for option in available:
+                value = option["parameter"]["value"]
+                if family(option) == key and direction * (value - outer[0]) > 0:
+                    blocked[option["id"]] = {"edge": outer[2], "comparison": inner[2], "outward": direction}
+    return blocked
+
+
+def propose(values, *, candidates, prior, transfer, available):
+    """Bracket a sign change, probe an unseen family, or extend a successful dose series."""
+    observed = observed_deltas(prior, transfer)
+    improve = values.get("search_goal") == "improve"
     latest = {row["option_id"]:row for row in prior}
     series = defaultdict(list)
     points = []
@@ -65,7 +95,7 @@ def propose(values, *, candidates, prior, transfer, available):
         data = sorted(series[family(item)])
         left = [r for r in data if r[0] < x]
         right = [r for r in data if r[0] > x]
-        if left and right and (left[-1][1] > 0) != (right[0][1] > 0):
+        if not improve and left and right and (left[-1][1] > 0) != (right[0][1] > 0):
             a, b = left[-1], right[0]
             rank = (0, abs(x-(a[0]+b[0])/2))
             goal, refs = "narrow_sign_change", [a[2], b[2]]

@@ -15,7 +15,7 @@ details.panel,.empty { margin-top:12px; overflow:hidden }
 }
 details.panel[open] > summary::before { transform:rotate(45deg) }
 .panel > summary:hover,tbody tr:hover { background:var(--bg) }
-.panel > summary:focus-visible { outline:2px solid var(--teal); outline-offset:-3px }
+.panel > summary:focus-visible { outline:2px solid var(--accent); outline-offset:-3px }
 .identity,.panel > summary b { color:var(--ink); font-size:14px; font-weight:650; overflow-wrap:anywhere }
 .identity small { display:block; color:var(--muted) }
 .panel > summary b { margin-left:4px }
@@ -25,7 +25,7 @@ td,th { padding:12px; border-bottom:1px solid var(--line) }
 th { color:var(--muted); background:var(--bg); font-weight:600 }
 td:first-child,th:first-child { text-align:left; position:sticky; left:0; background:var(--panel); padding-left:18px }
 th:first-child { background:var(--bg) }
-tbody tr:first-child td { background:var(--teal-bg); color:#126b61; font-weight:650 }
+tbody tr:first-child td { background:var(--teal-bg); color:var(--teal); font-weight:650 }
 tbody tr:last-child td { border-bottom:0 }
 .empty { padding:24px }
 @media(max-width:960px) {
@@ -40,9 +40,10 @@ tbody tr:last-child td { border-bottom:0 }
   h1 { font-size:20px }
 }
 .guide { margin: 6px 0 18px; font-size: 13px }
-.guide summary { color: var(--teal); cursor: pointer; font-weight: 600; width: fit-content }
+.guide summary { color: var(--selected-ink); cursor: pointer; font-weight: 600; width: fit-content }
 .guide p { max-width: 90ch }
 .identity small { font-size: 12px; font-weight: 400; margin-top: 3px }
-details.panel[open] { border-color: #bfd9d4 }
+details.panel[open] { border-color: var(--line-control) }
 .panel > summary span:last-child b { color: var(--teal) }
 tbody td { font-variant-numeric: tabular-nums }
+.meter-note { padding:12px 18px; margin:0; border-top:1px solid var(--line) }

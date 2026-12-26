@@ -68,8 +68,13 @@ def edit_opaque_group(seed, targets, kind, operation, value, material_label, con
     ]})
 
 
+def approved_revision(model, config):
+    return (model.folder.parent.name == config["model_id"]
+            and model.folder.name in (config["revision"], *config.get("compatible_revisions", [])))
+
+
 def opaque_targets(model, zones, approval, surface_type, construction_name):
-    if (model.folder.parent.name, model.folder.name) != (approval["model_id"], approval["revision"]):
+    if not approved_revision(model, approval):
         return
     seed, stage = input_path(model, "source")
     if stage != "openstudio_seed" or model.entry.suffix.casefold() != ".osw":
@@ -92,12 +97,21 @@ def opaque_targets(model, zones, approval, surface_type, construction_name):
             yield target, layers(construction, index), objects
 
 
-def surface_zone(path, target, allowed_types):
+def surface_inventory(path):
     objects = read_input(path)["objects"]
     index = {obj["id"]: obj for obj in objects}
+    names = {}
+    for obj in objects:
+        if obj["type"] in {"OS:Surface", "BuildingSurface:Detailed"}:
+            names.setdefault(obj["name"], []).append(obj)
+    return index, names
+
+
+def surface_zone(path, target, allowed_types, *, inventory=None):
+    index, names = inventory or surface_inventory(path)
     osm = path.suffix.casefold() == ".osm"
     kind = "OS:Surface" if osm else "BuildingSurface:Detailed"
-    valid = [obj for obj in objects if obj["type"] == kind and obj["name"] == target["name"]
+    valid = [obj for obj in names.get(target["name"], ()) if obj["type"] == kind
              and str(field(obj, "surfacetype").get("value")).casefold() in allowed_types
              and str(field(obj, "outsideboundarycondition").get("value")).casefold() == "outdoors"]
     if len(valid) != 1:

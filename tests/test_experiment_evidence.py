@@ -125,6 +125,6 @@ class ExperimentEvidenceTest(unittest.TestCase):
         with (patch("agent.research.evaluation_jobs.resolve_openstudio", return_value=Path("/mock/openstudio")),
               patch("agent.research.evaluation_jobs.launch_worker") as launch,
               patch("agent.research.evaluation_jobs.wait_for_worker", return_value={"status": "queued"})):
-            self.assertEqual(self.call("evaluate_retrofit", **refs, action="when_ready", resilience_index="HI")["status"],
+            self.assertEqual(self.call("evaluate_retrofit", **refs, action="when_ready", resilience_index="SET")["status"],
                              "queued")
         self.assertEqual(launch.call_args.args[2], "agent.research.evaluation_worker")

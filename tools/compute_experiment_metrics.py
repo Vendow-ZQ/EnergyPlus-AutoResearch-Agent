@@ -8,9 +8,8 @@ from .simulation_parameters import METRIC_OPTIONS, RUN_REFERENCE_PROPERTIES
 COMPUTE_EXPERIMENT_METRICS_TOOL = {
     "name": "compute_experiment_metrics",
     "description": "Read an OpenStudio, scenario or paired EnergyPlus run. Specify the case for a paired run. "
-                   "Complete annual SQL supports annual metrics; HI/SET needs an audited outage or control scenario. "
-                   "Outage gives five "
-                   "metrics each for HI and SET over the event and recovery. Annual calculates cooling demand, peak, "
+                   "SET requires an audited outage or control scenario and gives five metrics over the event and recovery. "
+                   "Annual calculates cooling demand, peak, "
                    "HVAC and facility electricity, and occupied overheating when the needed series are available. "
                    "Use outputs to discover exact variable names, keys, units and sampling intervals.",
     "parameters": {"type": "object", "properties": {

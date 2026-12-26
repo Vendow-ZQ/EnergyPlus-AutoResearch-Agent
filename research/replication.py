@@ -11,8 +11,8 @@ def checked_scores(row, method, minutes):
     if (not audit["grid_schedule_verified"] or audit["interval_minutes"] != minutes
             or audit["event_max_facility_electricity_j_per_interval"] != 0):
         raise ModelError("Missing outage evidence.")
-    values = {k:resilience_score(row["metrics"]["zones"], k, method)["score"] for k in ("HI","SET")}
-    if values != row["scores"]:
+    values = {"SET": resilience_score(row["metrics"]["zones"], "SET", method)["score"]}
+    if values["SET"] != row["scores"]["SET"]:
         raise ModelError("Score mismatch.")
     return values
 
@@ -93,7 +93,7 @@ def read_campaign(folder):
                 raise ModelError("Unmatched confirmation artifacts.")
             a,b = (checked_scores(x,method,1) for x in (full["baseline"],row))
             delta = {k:b[k]-a[k] for k in a}
-            if delta!=full["delta"]:
+            if delta["SET"] != full["delta"]["SET"]:
                 raise ModelError("Confirmation changed.")
             event=next(e for e in events if e["batch"]==sid)
             key="+".join(row["options"])

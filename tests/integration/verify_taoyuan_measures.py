@@ -34,24 +34,30 @@ def submit(*, outputs=OUTPUTS, **values):
     return {"candidate_id": receipt["candidate_id"], "run_id": receipt["run_id"]}
 
 
-def verify(kind: str, target: str, value: float, candidate_id: str, baseline_id: str):
-    model = get_model(**MODEL)
+def verify(kind: str, target: str, value: float, candidate_id: str, baseline_id: str, *, revision=None, whole=False):
+    registration = {**MODEL, "revision": revision or MODEL["revision"]}
+    model = get_model(**registration)
     measure = implementation(kind)
-    item = next(option for option in measure.options(model, None, CASE["zones"])
+    options = measure.whole_building_options(model) if whole else measure.options(model, None, CASE["zones"])
+    item = next(option for option in options
                 if option["target"]["name"] == target and option["parameter"]["value"] == value)
-    identity = {**MODEL, "plan_id": candidate_id}
+    identity = {**registration, "plan_id": candidate_id}
     change, evidence, hypothesis = measure.describe(item)
     if find_saved_plan(**identity) is None:
         record_retrofit_plan({**identity, "action": "save", "plan": {"objective": hypothesis, "candidate": item,
             "measures": [{"title": measure.labels[0], "target": target, "change": change, "rationale": hypothesis,
-                          "verification": "回读并比较同一断电工况的物理输出与 HI／SET", "evidence": evidence}]}},
+                          "verification": "回读并比较同一断电工况的物理输出与 SET", "evidence": evidence}]}},
             baseline_model=model)
     request = {**identity, "candidate_id": candidate_id, "measure_numbers": [1], "measure": item}
     built = build_experiment_model(request, baseline_model=model)
     outputs = OUTPUTS
-    if kind == "roof_pv":
+    if revision:
+        from agent.energyplus import roof_pv, timed_cooling
+        outputs = [*OUTPUTS, [timed_cooling.SETPOINT, "Schedule Value"], [timed_cooling.AC, "Schedule Value"],
+                   *map(list, roof_pv.diagnostics(None))]
+    elif kind == "roof_pv":
         outputs = [*OUTPUTS, *map(list, measure.diagnostics(item))]
-    baseline = submit(**MODEL, run_id=baseline_id, outputs=outputs)
+    baseline = submit(**registration, run_id=baseline_id, outputs=outputs)
     candidate = submit(candidate_id=candidate_id, run_id="outage", outputs=outputs)
     print(json.dumps({"built": built["candidate_record"], "baseline": baseline, "candidate": candidate}), flush=True)
     before, _, before_idf = artifacts(baseline)
@@ -62,6 +68,8 @@ def verify(kind: str, target: str, value: float, candidate_id: str, baseline_id:
     seed = input_path(model, "source")[0].relative_to(model.folder)
     read_back = {"osm": measure.verify(folder / "baseline" / seed, folder / "model" / seed, prepared, receipt),
                  "actual_idf": measure.verify(before_idf, after_idf, prepared, receipt)}
+    baseline = {**baseline, "metrics_id": "set-resilience"}
+    candidate = {**candidate, "metrics_id": "set-resilience"}
     call("compute_experiment_metrics", **baseline, action="compute")
     call("compute_experiment_metrics", **candidate, action="compute")
     review = call("evaluate_retrofit", baseline=baseline, candidate=candidate)
@@ -69,8 +77,8 @@ def verify(kind: str, target: str, value: float, candidate_id: str, baseline_id:
     report = {"scope": "Taoyuan B518 2026-08-09, 24 h outage", "candidate": item, "model_record": built["candidate_record"],
               "baseline_result": before.state["result"], "candidate_result": after.state["result"],
               "audit": after.audit, "read_back": read_back, "physics": proof,
-              "evaluation": review["evaluation_record"], "HI_SET": review["metrics"][CASE["zones"][0]]}
-    artifact = folder / "experiments/outage/measure-acceptance.json"
+              "evaluation": review["evaluation_record"], "SET": review["metrics"][CASE["zones"][0]]["SET"]}
+    artifact = folder / "experiments/outage/measure-acceptance-set.json"
     atomic_text(artifact, json.dumps(report, ensure_ascii=False, indent=2) + "\n")
     print(display_path(artifact), flush=True)
     if any(row["status"] != "measured" for row in proof["outputs"]):
@@ -84,8 +92,10 @@ def main():
     parser.add_argument("value", type=float)
     parser.add_argument("candidate_id")
     parser.add_argument("--baseline-id", default="b518-retrofit-physics-01")
+    parser.add_argument("--revision")
+    parser.add_argument("--whole", action="store_true")
     args = parser.parse_args()
-    verify(args.kind, args.target, args.value, args.candidate_id, args.baseline_id)
+    verify(args.kind, args.target, args.value, args.candidate_id, args.baseline_id, revision=args.revision, whole=args.whole)
 
 
 if __name__ == "__main__":

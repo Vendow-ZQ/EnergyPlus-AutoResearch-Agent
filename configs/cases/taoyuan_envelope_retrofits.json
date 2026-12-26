@@ -1,5 +1,6 @@
 {
   "model_id": "taoyuan_11a_b_l0",
+  "compatible_revisions": ["taoyuan_20261217_031115"],
   "revision": "taoyuan_20261124_105137",
   "source": "models/taoyuan_11a_b_l0/inputs/l1_parameters.json",
   "wall_insulation": {

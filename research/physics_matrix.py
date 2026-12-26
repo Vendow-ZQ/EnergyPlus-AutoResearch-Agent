@@ -137,13 +137,16 @@ def measure(folder, run, frozen):
         peaks = {zone: float(max(data["air"])) for zone, _, data in
                  thermal_series(db, run.zones, (t0, t1), index="air")}
         diagnostics = {}
-        requests = [(variable, key, "W/m2" if "per Area" in variable else "W")
-                    for key, variable in run.settings["diagnostic_outputs"]]
+        # New contracts may request other mechanisms and multiple variables for a key.
+        # The native two-factor runner only interprets its own physical endpoints.
+        units = {"Surface Window Transmitted Solar Radiation Rate": "W",
+                 "Surface Inside Face Conduction Heat Transfer Rate per Area": "W/m2"}
+        requests = [(variable, key, units[variable])
+                    for key, variable in run.settings["diagnostic_outputs"] if variable in units]
         for (variable, key, unit), (_, series, _) in output_series_many(db, requests, window=(t0, t1)).items():
             diagnostics[key] = {"variable": variable, "unit": unit, "mean": sum(series)/len(series),
                                 "peak": max(series), "samples": len(series)}
-    scores = {index: resilience_score(metrics["zones"], index, frozen["score_method"])["score"]
-              for index in ("HI", "SET")}
+    scores = {"SET": resilience_score(metrics["zones"], "SET", frozen["score_method"])["score"]}
     return dict(audit=audit, metrics=metrics, scores=scores, air_peak_c=peaks, diagnostics=diagnostics)
 
 
@@ -323,7 +326,7 @@ def matrix(study_id, ids, minutes=10, workers=4, reuse=False, criteria=None, can
         if any(rows[0][key] != value for key, value in reference.items()):
             raise ModelError("Native rerun did not reproduce the frozen full-resolution reference.")
     report = dict(**meta, elapsed_s=monotonic()-start, rows=rows, screening_only=minutes != 1,
-                  analyses={index: factorial(rows, index) for index in ("HI", "SET")})
+                  analyses={"SET": factorial(rows, "SET")})
     if criteria is not None:
         report["analyses"]["air"] = {"ranking": rank_air(rows)}
     path = batch / "report.json"
@@ -331,10 +334,10 @@ def matrix(study_id, ids, minutes=10, workers=4, reuse=False, criteria=None, can
     return path
 
 
-def search(study_id, ids, criterion, *, criteria=None, workers=4, reuse=False, cancel_file=None, progress=None):
+def search(study_id, ids, criterion="SET", *, criteria=None, workers=4, reuse=False, cancel_file=None, progress=None):
     """Screen all combinations, confirm the leading feasible pair and its two ablations."""
-    if criterion not in ("HI", "SET", "air") or (criterion == "air" and criteria is None):
-        raise ModelError("Specify HI, SET or air with a documented threshold.")
+    if criterion not in ("SET", "air") or (criterion == "air" and criteria is None):
+        raise ModelError("Specify SET or air with a documented threshold.")
     kwargs = dict(workers=workers, reuse=reuse, criteria=criteria, cancel_file=cancel_file)
     screen = matrix(study_id, ids, minutes=10, **kwargs)
     report = read_json(screen)
@@ -359,7 +362,8 @@ if __name__ == "__main__":
     parser.add_argument("--minutes", type=int, choices=[1, 10], default=10)
     parser.add_argument("--workers", type=int, choices=range(1, 9), default=4)
     parser.add_argument("--criteria", type=argparse.FileType("r"), help="Frozen threshold, basis and optional quotes JSON")
-    parser.add_argument("--confirm", choices=["HI", "SET", "air"], help="Re-solve the top interaction and both single factors at 1 minute")
+    parser.add_argument("--confirm", nargs="?", const="SET", choices=["SET", "air"],
+                        help="Re-solve the top interaction and both single factors at 1 minute (default SET)")
     parser.add_argument("--reuse", action="store_true", help="Reuse verified raw files and recompute metrics")
     args = parser.parse_args()
     confirm = vars(args).pop("confirm")

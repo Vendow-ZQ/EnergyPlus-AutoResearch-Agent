@@ -26,7 +26,8 @@ EXPECTED_TOOLS = {
     "read_file", "edit_file", "run_terminal", "create_model_candidate", "run_openstudio", "set_window_glazing",
     "run_energyplus_experiment", "record_retrofit_plan",
     "build_experiment_model", "run_experiment_simulation", "compute_experiment_metrics", "evaluate_retrofit",
-    "read_experiment_evidence", "read_research_context",
+    "read_experiment_evidence", "read_research_context", "list_retrofit_options", "build_registered_retrofit",
+    "plan_retrofit_experiments",
 }
 
 
@@ -138,8 +139,9 @@ class ChatAgentTest(unittest.TestCase):
 
         def handler(request):
             self.assertEqual(json.loads(request.content)["stream_options"], {"include_usage": True})
-            return sse(chunk({"content": "done"}, "stop"), dict(chunk({}), choices=[], usage={
-                "prompt_tokens": 91, "completion_tokens": 8, "total_tokens": 99,
+            return sse(dict(chunk({"content": "done"}, "stop"), usage={"prompt_tokens": 91}),
+                       dict(chunk({}), choices=[]), dict(chunk({}), choices=[], usage={
+                "completion_tokens": 8,
                 "prompt_tokens_details": {"cached_tokens": 60}}))
 
         self.use_endpoint(handler, stream_usage=True)

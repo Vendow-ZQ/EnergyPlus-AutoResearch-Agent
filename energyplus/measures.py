@@ -5,7 +5,7 @@ from math import isfinite
 from typing import Callable
 
 from . import (
-    balcony_shading, glazing, natural_ventilation, reflective_roof, roof_insulation, roof_pv, timed_cooling, wall_insulation, window_shading,
+    balcony_shading, dorm_ventilation, glazing, natural_ventilation, reflective_roof, roof_insulation, roof_pv, timed_cooling, wall_insulation, window_shading,
 )
 from .building_scope import grouped
 from .catalog import ModelError
@@ -45,21 +45,24 @@ REGISTRY = {
                 member_baseline=roof_insulation.member_baseline),
         Measure("wall_insulation", ("外墙保温", "Wall insulation"), wall_insulation.study_options,
                 wall_insulation.prepare, wall_insulation.apply, wall_insulation.verify, wall_insulation.describe,
-                diagnostics=wall_insulation.diagnostics),
+                diagnostics=wall_insulation.diagnostics, whole_building_options=wall_insulation.whole_building_options,
+                member_baseline=wall_insulation.member_baseline),
         Measure("reflective_roof", ("高反射屋面", "Reflective roof"), reflective_roof.study_options,
                 reflective_roof.prepare, reflective_roof.apply, reflective_roof.verify, reflective_roof.describe,
                 diagnostics=reflective_roof.diagnostics, whole_building_options=reflective_roof.whole_building_options,
                 member_baseline=reflective_roof.member_baseline),
         Measure("window_shading", ("外遮阳", "Window overhang"), window_shading.study_options,
                 window_shading.prepare, window_shading.apply, window_shading.verify, window_shading.describe,
-                diagnostics=window_shading.diagnostics),
+                diagnostics=window_shading.diagnostics, whole_building_options=window_shading.whole_building_options,
+                member_baseline=window_shading.member_baseline),
         Measure("balcony_shading", ("阳台遮阳", "Balcony shading"), lambda model, windows, zones: (),
                 balcony_shading.prepare, balcony_shading.apply, balcony_shading.verify, balcony_shading.describe,
                 diagnostics=balcony_shading.diagnostics, whole_building_options=balcony_shading.whole_building_options,
                 member_baseline=balcony_shading.member_baseline),
         Measure("natural_ventilation", ("可控自然通风", "Controlled natural ventilation"), natural_ventilation.study_options,
                 natural_ventilation.prepare, natural_ventilation.apply, natural_ventilation.verify, natural_ventilation.describe,
-                diagnostics=natural_ventilation.diagnostics),
+                diagnostics=natural_ventilation.diagnostics, whole_building_options=dorm_ventilation.options,
+                member_baseline=dorm_ventilation.member_baseline),
         Measure("precooling", ("预冷", "Precooling"), timed_cooling.precooling_options,
                 timed_cooling.prepare, timed_cooling.apply, timed_cooling.verify, timed_cooling.describe,
                 diagnostics=timed_cooling.diagnostics, diagnostic_windows=timed_cooling.diagnostic_windows,

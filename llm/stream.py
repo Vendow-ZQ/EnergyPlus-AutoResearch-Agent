@@ -28,10 +28,35 @@ class ModelTurn:
 def token_usage(raw):
     if raw is None:
         return None
-    details = getattr(raw, "input_tokens_details", None) or getattr(raw, "prompt_tokens_details", None)
-    return {"input": getattr(raw, "input_tokens", getattr(raw, "prompt_tokens", None)),
-            "output": getattr(raw, "output_tokens", getattr(raw, "completion_tokens", None)),
-            "cached_input": getattr(details, "cached_tokens", None)}
+
+    def count(obj, *keys):
+        for key in keys:
+            value = obj.get(key) if isinstance(obj, dict) else getattr(obj, key, None)
+            if type(value) is int and value >= 0:
+                return value
+
+    prompt = count(raw, "input_tokens", "prompt_tokens")
+    completion = count(raw, "output_tokens", "completion_tokens")
+    total = count(raw, "total_tokens")
+    if total is not None:
+        if prompt is None and completion is not None and completion <= total:
+            prompt = total - completion
+        if completion is None and prompt is not None and prompt <= total:
+            completion = total - prompt
+    cached = count(raw, "prompt_cache_hit_tokens")
+    for key in ("input_tokens_details", "prompt_tokens_details"):
+        details = raw.get(key) if isinstance(raw, dict) else getattr(raw, key, None)
+        if cached is None:
+            cached = count(details, "cached_tokens")
+    return {"input": prompt, "output": completion, "cached_input": cached}
+
+
+def merge_usage(previous, chunk):
+    values = token_usage(getattr(chunk, "usage", None))
+    if not values:
+        return previous
+    return {key: value if value is not None else (previous or {}).get(key)
+            for key, value in values.items()}
 
 
 class StreamInterrupted(RuntimeError):
@@ -55,7 +80,7 @@ def stream_chat_completion(
         on_open()
         chunks = iter(stream)
         for chunk in chunks:
-            usage = token_usage(getattr(chunk, "usage", None)) or usage
+            usage = merge_usage(usage, chunk)
             if not chunk.choices:
                 continue
             choice = chunk.choices[0]
@@ -99,12 +124,14 @@ def stream_chat_completion(
             if finish_reason:
                 break
 
-        if include_usage and finish_reason and usage is None:
+        if include_usage and finish_reason and (not usage or None in (usage["input"], usage["output"])):
             # Some compatible providers deliver counts in a final choices=[] event.
             # A lost trailer must never cause a successful decision to be retried.
             try:
-                trailer = next(chunks, None)
-                usage = token_usage(getattr(trailer, "usage", None))
+                for trailer in chunks:
+                    usage = merge_usage(usage, trailer)
+                    if usage and None not in (usage["input"], usage["output"]):
+                        break
             except (HTTPError, APIError, ValueError):
                 pass
     if not finish_reason:

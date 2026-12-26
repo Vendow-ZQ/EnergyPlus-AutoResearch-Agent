@@ -23,8 +23,8 @@ def read_curve(sql: Path, signature: tuple[int, ...], zones: tuple[str, ...],
 
 
 def batch_outage_curve(study_id: str, round_number: int, zone: str, index: str) -> dict:
-    if index not in {*THRESHOLDS, "air"}:
-        raise ModelError("请选择 SET、HI 或室内空气温度。")
+    if index not in {"SET", "air"}:
+        raise ModelError("请选择 SET 或室内空气温度。")
     folder = study_path(study_id)
     require_visible_study(folder)
     state = read_json(folder / "state.json")

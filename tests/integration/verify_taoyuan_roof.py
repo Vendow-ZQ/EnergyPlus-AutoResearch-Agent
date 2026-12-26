@@ -51,7 +51,7 @@ def main():
     if find_saved_plan(**identity) is None:
         call("record_retrofit_plan", **identity, action="save", plan={"objective": "B518 断电屋面试验",
              "measures": [{"title": "屋面保温", "target": roof["name"], "change": "厚度从 30 mm 增至 75 mm",
-                           "rationale": "减少屋面导热", "verification": "同一断电工况比较 HI／SET",
+                           "rationale": "减少屋面导热", "verification": "同一断电工况比较 SET",
                            "evidence": [{"view": "source", "object_id": roof["object_id"],
                                          "observation": "目标屋面与 B518 热区直接相连"}]}]})
     built = call("build_experiment_model", **identity, candidate_id=args.candidate_id, measure_numbers=[1],
@@ -71,14 +71,16 @@ def main():
         "osm": verify_roof_insulation(folder / "baseline" / seed, folder / "model" / seed, roof, thickness, receipt),
         "idf": verify_roof_insulation(before_idf, after_idf, roof, thickness, receipt),
     }
+    baseline = {**baseline, "metrics_id": "set-resilience"}
+    candidate = {**candidate, "metrics_id": "set-resilience"}
     call("compute_experiment_metrics", **baseline, action="compute")
     call("compute_experiment_metrics", **candidate, action="compute")
     review = call("evaluate_retrofit", baseline=baseline, candidate=candidate)
     metrics = review["metrics"][CASE["zones"][0]]
-    report = {index: {key: metrics[index][key] for key in FIELDS} for index in ("HI", "SET")}
+    report = {key: metrics["SET"][key] for key in FIELDS}
     print(json.dumps({"audit": after.audit, "isolation": isolation, "baseline_result": before.state["result"],
                       "candidate_result": after.state["result"], "evaluation": review["evaluation_record"],
-                      "HI_SET": report}, ensure_ascii=False, indent=2))
+                      "SET": report}, ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":

@@ -106,10 +106,10 @@ def measurement_setup(run: SimulationResult, profile: str, values: dict) -> tupl
         return {"zone": zone.upper(), "threshold_c": threshold}, [zone.upper()]
     if run.scenario not in {"outage", "normal_control"}:
         raise ModelError("HI/SET requires an audited outage or matched-control scenario with event dates.")
-    index = values.get("resilience_index")
-    if "resilience_index" in values and index not in ("HI", "SET"):
+    index = values.get("resilience_index", "SET")
+    if index not in THRESHOLDS:
         raise ModelError("Select HI or SET for resilience_index.")
-    method = {"thresholds_c": {index: THRESHOLDS[index]} if index else THRESHOLDS,
+    method = {"thresholds_c": {index: THRESHOLDS[index]},
               "interval_minutes": 10, "recovery_hold_minutes": 60}
     if index == "HI":
         return method, zones
@@ -153,7 +153,7 @@ def compute_experiment_metrics(values: dict) -> dict:
                 conditions["annual_window"] = metrics["calendar"]
             else:
                 metrics = score_resilience(connection, zones, *window, run.scenario,
-                                           index=values.get("resilience_index"))
+                                           index=next(iter(method["thresholds_c"])))
     if zones != run.zones:
         conditions["zones"] = zones
     solver = read_input(idf)

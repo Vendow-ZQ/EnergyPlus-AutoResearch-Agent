@@ -93,6 +93,8 @@ def ledger(study=None):
                 reason = "not_completed"
             elif case.get("feedback") == "masked":
                 reason = "masked"
+            elif case.get("resilience_index") == "HI":
+                reason = "legacy_index"
             elif case.get("annual") or not case.get("zones") or contract.get("measure_scope") != "whole_building":
                 reason = "outside_audit_scope"
             else:
