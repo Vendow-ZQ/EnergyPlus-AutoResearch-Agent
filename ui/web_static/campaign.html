@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AutoResearch · EnergyPlus</title>
+<link rel="stylesheet" href="/campaign.css">
+<script type="module" src="/campaign.js"></script>
+</head>
+<body>
+<header><div class="bar">
+<a class="brand" href="#planner"><svg viewBox="0 0 36 38" width="34" height="38" aria-hidden="true"><path fill="#e7ad45" d="M18 1 35 10 18 19 1 10Z"/><path fill="#168578" d="m1 14 17 9v5L1 19Zm0 9 17 9v5L1 28Z"/><path fill="#184641" d="m21 21 14-7v14l-14 8v-5l10-6v-5l-10 6Z"/></svg><span>AutoResearch<small>ENERGYPLUS</small></span></a>
+<nav aria-label="研究工作区">
+<a href="#planner">研究计划<small>Planner</small></a>
+<a href="#orchestrator">实验设计<small>Orchestrator</small></a>
+<a href="#executor">实验执行<small>Executor</small></a>
+<a href="#memory">研究记忆<small>Memory</small></a>
+</nav>
+<a class="legacy" href="/classic#single">单项工具 ↗</a>
+</div></header>
+<main>
+<div class="toolbar"><label>基准<select id="study"></select></label><button id="new-base">＋ 准备基准</button>
+<label>研究<select id="campaign"></select></label><button id="new">＋ 新研究</button></div>
+<p id="notice" role="alert" hidden></p>
+<div id="page"><p class="placeholder" role="status">正在读取本地研究记录…</p></div>
+</main>
+<dialog id="setup">
+<form id="base-form">
+<div class="row"><h2>准备 EnergyPlus 基准</h2><button id="close" type="button" aria-label="关闭">✕</button></div>
+<label>实验模型<select id="model" required></select></label>
+<label>天气文件<select id="weather" required></select></label>
+<div class="grid3"><label>断电日期<input id="date" required type="date"></label>
+<label>开始时刻<select id="hour"><option value="00">00 时</option><option value="12">12 时</option></select></label>
+<label>持续时长<select id="duration"><option value="24">24 小时</option><option value="48">48 小时</option><option value="72">72 小时</option><option value="168">168 小时</option></select></label></div>
+<div class="row"><h3>评价热区 <span id="selected"></span></h3><button type="button" id="clear">清空</button></div>
+<input type="search" id="filter" placeholder="筛选楼层或房号，如 B518" aria-label="搜索热区">
+<div id="zones" class="zone-list"></div>
+<p class="muted">改造覆盖整栋适用构件。选中的热区用于计算 SET 五项指标和综合分。准备基准会核验同条件缓存，必要时启动求解。</p>
+<p class="error" id="base-error" role="alert"></p>
+<button class="primary wide" id="prepare">准备 1 分钟基准</button>
+</form>
+</dialog>
+</body></html>

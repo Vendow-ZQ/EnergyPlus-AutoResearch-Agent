@@ -1,5 +1,6 @@
 """L2: select exact designs, reserve a whole round, release results at the barrier."""
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import UTC, datetime
 from pathlib import Path
 from types import MappingProxyType
 from typing import Protocol
@@ -111,8 +112,12 @@ class ExperimentOrchestrator:
                                  attempted=self.state.attempted + tuple(tuple(sorted(r)) for r in batch.rows))
 
         # Persist individual receipts when ready. Release the complete round in design order.
+        def run(spec):
+            save_json(directory / f"{spec.run_id}.start.json", dict(started=datetime.now(UTC).isoformat()))
+            return execute_one(self.executor, spec)
+
         with ThreadPoolExecutor(max_workers=min(self.workers, len(specs))) as pool:
-            futures = [pool.submit(execute_one, self.executor, spec) for spec in specs]
+            futures = [pool.submit(run, spec) for spec in specs]
             for future in as_completed(futures):
                 receipt = future.result()
                 save_json(directory / f"{receipt.spec.run_id}.json", receipt.model_dump())

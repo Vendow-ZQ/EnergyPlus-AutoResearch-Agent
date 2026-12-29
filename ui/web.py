@@ -21,6 +21,7 @@ from ..research.activity import activity_after
 from ..research.compare_fidelity import latest_confirmed
 from ..research.memory import archive, memory_records, set_enabled
 from ..research import matrix_job, research_job
+from ..research.autoresearch import campaign
 from ..research.design_space import capabilities
 from ..research.retrofit_options import frozen_options
 from ..research.application import active_glazing_job, study_status
@@ -34,8 +35,10 @@ from ..workspace import candidate_lock
 
 
 STATIC = Path(__file__).with_name("web_static")
-ROUTE = re.compile(r"/api/batches/([A-Za-z0-9][A-Za-z0-9_.-]{0,127})(?:/(stop|resume|extend|replay|prepare|planner|activity|delete|outage-curve|memory|confirmation|matrix|research))?")
-ASSETS = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
+ROUTE = re.compile(r"/api/batches/([A-Za-z0-9][A-Za-z0-9_.-]{0,127})(?:/(stop|resume|extend|replay|prepare|planner|activity|delete|outage-curve|memory|confirmation|matrix|research|campaigns))?")
+ASSETS = {"/": ("campaign.html", "text/html"), "/classic": ("index.html", "text/html"),
+          "/campaign.js": ("campaign.js", "text/javascript"), "/campaign.css": ("campaign.css", "text/css"),
+          "/app.js": ("app.js", "text/javascript"),
           "/research.js": ("research.js", "text/javascript"),
           "/research.css": ("research.css", "text/css"),
           "/context.js": ("context.js", "text/javascript"),
@@ -333,6 +336,18 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             if url.path == "/api/batches":
                 include_deleted = parse_qs(url.query).get("include_deleted") == ["1"]
                 return self.reply(200, {"batches": batches(include_deleted=include_deleted)})
+            if url.path == "/api/environments":
+                items = []
+                for row in batches():
+                    if row["kind"] != "outage":
+                        continue
+                    try:
+                        env = campaign.baseline(row["id"])
+                        items.append({k: env[k] for k in ("study", "title", "date", "duration", "model")} |
+                                     {"zones": len(env["zones"])})
+                    except (OSError, ValueError, KeyError, TypeError):
+                        continue
+                return self.reply(200, {"items": items})
             if match := ROUTE.fullmatch(url.path):
                 if match[2] is None:
                     view = batch_view(match[1])
@@ -341,6 +356,16 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                     return self.reply(200, view)
                 if match[2] == "research":
                     return self.reply(200, research_job.sessions(match[1], parse_qs(url.query).get("session", [None])[0]))
+                if match[2] == "campaigns":
+                    query = parse_qs(url.query)
+                    data = campaign.dashboard(match[1], query.get("id", [None])[0])
+                    if "initial" in query:
+                        root = research_job.root(match[1])
+                        sessions = research_job.sessions(match[1])["sessions"]
+                        data.update(environment=campaign.baseline(match[1]), sessions=[
+                            s for s in sessions if not research_job.optional(
+                                root/s["id"]/"ledger"/"research.json").get("campaign")])
+                    return self.reply(200, data)
                 if match[2] == "confirmation":
                     require_visible_study(study_path(match[1]))
                     return self.reply(200, latest_confirmed(match[1]))
@@ -389,6 +414,13 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                 return self.reply(201, {"id": identity})
             if (match := ROUTE.fullmatch(self.path)) and match[2] not in {None, "activity", "outage-curve", "confirmation"}:
                 identity, action = match.groups()
+                if action == "campaigns":
+                    try:
+                        return self.reply(200, campaign.action(identity, payload))
+                    except BlockingIOError:
+                        return self.reply(409, {"error": "该基准已有任务运行，请等待当前操作结束。"})
+                    except RuntimeError as error:
+                        return self.reply(400, {"error": str(error)})
                 if action == "research":
                     if set(payload) == {"stop"}:
                         research_job.stop(identity, payload["stop"])

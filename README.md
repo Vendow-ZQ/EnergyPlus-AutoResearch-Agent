@@ -12,7 +12,7 @@ python3.12 -m venv .venv
 .venv/bin/python -m agent web
 ```
 
-打开 [三层研究](http://127.0.0.1:8765/#research) 或 [单项实验](http://127.0.0.1:8765/#single)。终端交互用 `python -m agent tui`，查看命令用 `python -m agent --help`。配置文件位于源码根目录，作为子模块使用时即 `agent/`。
+打开 [研究计划](http://127.0.0.1:8765/#planner)。终端交互用 `python -m agent tui`，查看命令用 `python -m agent --help`。配置文件位于源码根目录，作为子模块使用时即 `agent/`。
 
 - 仿真需安装 OpenStudio CLI、匹配的 EnergyPlus，并在[模型库](models/README.md)登记模型、天气和依赖。可用 `OPENSTUDIO_CLI` 指定可执行文件。
 - 调用模型时通过环境变量或本地 `.env` 提供 `LLM_BASE_URL`、`LLM_MODEL`、`LLM_API_KEY`。模型配置见 [llm/config.py](llm/config.py)。
@@ -22,7 +22,10 @@ python3.12 -m venv .venv
 
 | 目的 | 操作和边界 |
 | --- | --- |
-| 三层研究（首页） | 选择已准备的整栋纯断电 SET 批次，完整反馈。填写假设，选择窗和屋面，预览四个设计行，再启动一次固定规划。已有会话可查看回执与整轮反馈 |
+| 研究计划 Planner | 选择或准备断电基准，读取模型与各热区五项 SET 指标，勾选授权措施。配置的模型提出有优先级的假设、预期与否证条件 |
+| 实验设计 Orchestrator | 约束批次、轮次、每轮方案、步长和并发上限。模型选择实验设计工具，按冻结候选生成契约。可指定方法做对照 |
+| 实验执行 Executor | 检查首轮后启动真实仿真。L1 每次处理一行并交回回执。后续选点由 L2 在整轮结算后完成 |
+| 研究记忆 Memory | 按 Campaign、Batch、Round、Design、Run 回看计划与证据，区分未验证的预测和已核验的观察。可沿用授权发起下一项研究 |
 | 单项实验 | Web 新建批次，选定建筑版本、天气、断电事件、评价热区与预算。准备基准后，每轮从冻结清单选一项。暂停后可继续 |
 | 设计实验 | 聊天工具 `list_retrofit_options` 查询权限，`build_registered_retrofit` 构建已登记候选，`plan_retrofit_experiments` 只生成设计表 |
 | 实验记忆 | 按工况查看模型归纳的结论、经验、已检验与待验证假设。展开依据可查看参数、跨日期表现及原始轮次，来源启停收在“管理记忆” |
@@ -32,11 +35,11 @@ python3.12 -m venv .venv
 
 ### 三层自主实验框架
 
-工作台顶部切换页面时沿用当前批次。批次状态表示单项流程的进度。三层研究按会话单独显示执行状态、步长和名额，可切换历史记录。实验记忆和资源消耗沿用单项批次口径。详见[Web 操作](EXPERIMENT_SOP.md#web-操作)。
+工作台以一份准备好的基准为研究环境。一次研究可有多批实验，每批多轮。同批轮次串行，轮内多个 Worker 可并行。研究计划和实验设计分别调用一次选定模型，要求支持工具调用。可以显式选择本地固定规则测试链路。模型调用失败时保留错误，不会自动改用规则启动实验。
 
-**三层研究**使用研究者给定的假设和固定计划，预览不求解。提交后后台依次核验基准、锁定四行、按并发上限派工并保存回执。整轮结算且四项均通过核验时，页面计算 SET 评分交互项。该路径不调用 LLM 生成下一轮假设。**单项实验**保留原有选案、实况、报告、复跑和追加。
+旧 [固定四组对照](http://127.0.0.1:8765/classic#research) 和 [单项实验](http://127.0.0.1:8765/classic#single) 保留原账本、实况及工具。详见[Web 操作](EXPERIMENT_SOP.md#web-操作)。
 
-开发者可从 [run_research](research/autoresearch/__init__.py) 进入。运行 `.venv/bin/python -m unittest discover -s agent/tests -p 'test_autoresearch.py' -v` 可在论文工作区离线检查固定规划、换向、指定行并行、预算和反馈隔离。示例见[测试](tests/test_autoresearch.py)，无需 API 密钥或新仿真。
+四页工作台的后端入口为 [campaign.py](research/autoresearch/campaign.py)，回归测试见 [test_campaign.py](tests/test_campaign.py)。独立 Python 研究循环使用 [run_research](research/autoresearch/__init__.py)。运行 `.venv/bin/python -m unittest discover -s agent/tests -p 'test_autoresearch.py' -v` 可在论文工作区离线检查固定规划、换向、指定行并行、预算和反馈隔离。示例见[测试](tests/test_autoresearch.py)，无需 API 密钥或新仿真。
 
 真实适配器需已准备且指纹匹配的纯断电 SET 批次。以下函数示意如何用固定规划做一次四格对照，调用时会提交实际求解。传入该批冻结的一个窗 ID 和一个屋面 ID。若无可用基准，先在 Web 新建并准备基准，保留旧批原始证据。
 
