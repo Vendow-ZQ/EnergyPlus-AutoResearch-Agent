@@ -6,7 +6,7 @@ from ..energyplus.catalog import ModelError, read_json, valid_id
 from ..workspace import fingerprint
 from .batch_audit import audit_batch
 from .experiment_design import family, propose, summarize_metrics
-from .memory import digest, scope
+from .memory import digest, disabled_sources, scope
 from .store import study_path
 
 
@@ -15,6 +15,8 @@ def archives(root):
     index = defaultdict(list)
     errors = []
     for path in (root / ".memory").glob("*.json"):
+        if path.name == "disabled.json":
+            continue
         try:
             if path.resolve() != path:
                 raise ModelError("Linked archive")
@@ -25,6 +27,21 @@ def archives(root):
         except (KeyError, ValueError, OSError, TypeError):
             errors.append(path.stem)
     return index, errors
+
+
+def archive_keys(records):
+    """Prefer the current archive when it adds checks to the same legacy evidence."""
+    def legacy_digest(record):
+        legacy = {key: value for key, value in record.items() if key != "weather"}
+        legacy["version"] = 1
+        legacy["episodic"] = [
+            {key: value for key, value in event.items() if key != "checks"}
+            for event in record["episodic"]
+        ]
+        return digest(legacy)
+
+    superseded = {legacy_digest(record) for _, record in records if record["version"] == 2}
+    return [key for key, record in records if record["version"] == 2 or key not in superseded]
 
 
 def observation(row, sid):
@@ -57,6 +74,14 @@ def synthesize(group):
     for (measure, target, parameter, unit), points in series.items():
         for point in points:
             point["value"] = options[point["id"]]["parameter"]["value"]
+            point["setting_key"] = digest(options[point["id"]])
+            for key in ("shade", "strategy", "policy"):
+                if key in options[point["id"]]["parameter"]:
+                    point[key] = options[point["id"]]["parameter"][key]
+            if board := options[point["id"]]["parameter"].get("board"):
+                point["board"] = board
+            if product := options[point["id"]]["parameter"].get("product"):
+                point["product"] = product
         points.sort(key=lambda r:r["value"])
         brackets = [[a["value"], b["value"]] for a,b in zip(points, points[1:])
                     if not (a["inconsistent"] or b["inconsistent"]) and (a["low"]>0) != (b["low"]>0)]
@@ -76,10 +101,11 @@ def synthesize(group):
 def ledger(study=None):
     root = study_path("inventory").parent
     index, damaged = archives(root)
+    disabled = disabled_sources()
     groups, skipped = {}, []
     for path in sorted(root.glob("*/state.json"), reverse=True):
         sid = path.parent.name
-        if (study and sid != study) or not valid_id(sid) or (path.parent/".deleted").exists():
+        if sid in disabled or (study and sid != study) or not valid_id(sid) or (path.parent/".deleted").exists():
             continue
         try:
             folder = study_path(sid)
@@ -109,14 +135,14 @@ def ledger(study=None):
                 raise ModelError("Audit failed or state changed")
             key = digest([scope(contract), report["context_sha256"], case["weather_id"]])
             rows = [observation(r,sid) for r in state["rounds"] if r["phase"] == "completed"]
-            archived = [k for k, rec in index[sid] if rec["contract_sha256"] == report["contract_sha256"]
+            eligible = [(k, rec) for k, rec in index[sid] if rec["contract_sha256"] == report["contract_sha256"]
                         and rec["context"] == report["context_sha256"] and rec["scope"] == scope(contract)
                         and [(e["round"],e["option_id"],e["score_delta"]) for e in rec["episodic"]
                              if e["phase"] == "completed"] == [(r["round"],r["id"],r["delta"]) for r in rows]]
             group = groups.setdefault(key, dict(key=key, case={k:case.get(k) for k in
                 ("model_id","revision","weather_id","zones","outage_date","start_hour","outage_hours","resilience_index")},
-                candidates=contract["candidates"], batches=[], observations=[]))
-            group["batches"].append(dict(id=sid, archives=archived, parents=contract.get("transfer",{}).get("parents",[])))
+                date_series=report.get("date_series"), candidates=contract["candidates"], batches=[], observations=[]))
+            group["batches"].append(dict(id=sid, archives=archive_keys(eligible), parents=contract.get("transfer",{}).get("parents",[])))
             group["observations"].extend(rows)
         except (OSError, KeyError, ValueError, TypeError, RuntimeError, AttributeError, IndexError):
             skipped.append(dict(batch=sid, reason="audit_failed_or_busy"))

@@ -1,15 +1,14 @@
-"""Install an opaque horizontal overhang on a registered exterior window."""
+"""Whole-building exterior shading discovery, construction and independent readback."""
 
-from math import atan2, degrees, hypot, isclose
+from math import hypot, isclose
 
 from .building_scope import building_options, grouped, describe_group, require_coverage
 from .catalog import ModelError, read_json
-from .envelope import approved_revision, field, linked, surface_bindings, unchanged_bindings
-from .glazing import building_windows, selectable_windows
-from .inspection import field_key, input_path, read_input
-from .measure_options import candidate
+from .envelope import field, linked, surface_bindings, unchanged_bindings
+from .glazing import exterior_windows
+from .inspection import field_key, read_input
 from .openstudio_edit import edit_seed
-from .taoyuan_controls import CONFIG
+from . import exterior_shade
 
 
 VARIABLES = ("Surface Outside Face Sunlit Fraction", "Surface Window Transmitted Solar Radiation Rate")
@@ -34,71 +33,51 @@ def outward(points):
     return x / magnitude, y / magnitude
 
 
-def shade_targets(model, windows, zones, *, single):
-    config = read_json(CONFIG)
-    if not approved_revision(model, config):
-        return
-    selected = {item["object_id"]: item for item in (selectable_windows(model) if windows is None else windows)
-                if not single or (item["name"] == config["window"] and item["zone"] == config["zone"])}
-    if not selected or (zones is not None and config["zone"] not in zones):
-        return
-    source, _ = input_path(model, "source")
-    objects = read_input(source)["objects"]
-    index = {obj["id"]: obj for obj in objects}
-    for identity, window in selected.items():
-        obj = index[identity]
-        parent = linked(obj, "surfacename", index)
-        space = linked(parent, "spacename", index)
-        if (not parent or field(parent, "outsideboundarycondition").get("value") != "Outdoors"
-                or any(field(space, key).get("value", 0) != 0
-                       for key in ("xorigin", "yorigin", "zorigin", "directionofrelativenorth"))):
-            continue
-        points = vertices(obj)
-        if len(points) != 4:
-            continue
-        upper = max(point[2] for point in points)
-        top = [list(point) for point in points if isclose(point[2], upper, abs_tol=1e-7)]
-        if len(top) != 2:
-            continue
-        ux, uy = outward(vertices(parent))
-        # Order the top edge to give the overhang an upward facing front side.
-        a, b = top
-        if (b[0] - a[0]) * uy - (b[1] - a[1]) * ux < 0:
-            top.reverse()
-        target = {**window, "parent": parent["name"], "parent_id": parent["id"], "top_edge": top,
-                  "outward_xy": [ux, uy], "facade_azimuth_deg": degrees(atan2(ux, uy)) % 360,
-                  "basis": "Opaque full-width horizontal overhang sensitivity case; depth is a design assumption."}
-        yield target
-
-
 def study_options(model, windows, zones):
-    for target in shade_targets(model, windows, zones, single=True):
-        for depth in read_json(CONFIG)["overhang_depths_m"]:
-            yield candidate("window_shading", target, "overhang_depth", depth, 0.0, "m")
+    # Evaluation scope may filter applicability, never the actual intervention.
+    for item in whole_building_options(model):
+        members = item["target"]["members"]
+        if zones is not None and not any(r["zone"].casefold() in
+                {z.casefold() for zone in zones for z in (zone,zone+"_Balcony")} for r in members):
+            continue
+        if windows is not None and not {w["object_id"] for w in windows}.intersection(r["object_id"] for r in members):
+            continue
+        yield item
 
 
 def member_baseline(row):
-    return 0.0
+    return None if "existing" in row else 0.0
 
 
 def whole_building_options(model):
-    config = read_json(CONFIG)
-    if model.folder.name not in config["compatible_revisions"] or not approved_revision(model, config):
-        return
-    windows = building_windows(model)
-    members = list(shade_targets(model, windows, None, single=False))
-    if not windows or len(members) != len(windows):
-        return
-    yield from building_options("window_shading", "全楼外窗水平挑檐", members, "overhang_depth",
-                                config["overhang_depths_m"], member_baseline, "m")
+    yield from exterior_shade.options(model)
+
+
+def legacy_overhangs(model):
+    """Replay only previously frozen overhang records using the original member layout."""
+    members,_ = exterior_shade.inventory(model)
+    from .glazing import building_windows
+    old = {w["object_id"]:w for w in building_windows(model, include_openings=True)}
+    if set(old) != {m["object_id"] for m in members}:
+        raise ModelError("Historical exterior window inventory differs.")
+    for row in members:
+        old[row["object_id"]].update({k:row[k] for k in ("parent","parent_id","top_edge","outward_xy","facade_azimuth_deg")})
+        old[row["object_id"]]["basis"] = "Opaque full-width horizontal overhang sensitivity case; depth is a design assumption."
+    yield from building_options("window_shading","全楼外窗水平挑檐",list(old.values()),"overhang_depth",
+                                read_json(exterior_shade.LIBRARY)["depths_m"],member_baseline,"m")
 
 
 def prepare(model, item, *, legacy):
     depth = item["parameter"]["value"]
     if grouped(item):
-        approved = next((o for o in whole_building_options(model) if o["id"] == item["id"]), None)
+        choices = legacy_overhangs(model) if item["parameter"]["name"] == "overhang_depth" else whole_building_options(model)
+        approved = next((o for o in choices if o["id"] == item["id"]), None)
+        if approved:
+            require_coverage(item["target"]["members"],approved["target"]["members"])
         if not approved or any(item[k] != approved[k] for k in ("target", "parameter")):
             raise ModelError("Overhang coverage or depth differs from the registered geometry.")
+        if "shade" in item["parameter"]:
+            return exterior_shade.prepare(item)
         return [geometry(row, depth) | {"building": True} for row in item["target"]["members"]]
     return geometry(item["target"], depth)
 
@@ -122,17 +101,40 @@ def verify(before, after, prepared, receipt):
     original = {(obj["type"], obj["name"]): vertices(obj) for obj in before_objects if obj["type"] in types}
     modified = {(obj["type"], obj["name"]): vertices(obj) for obj in after_objects if obj["type"] in types}
     index = {obj["id"]: obj for obj in after_objects}
+    world = any(obj["type"] == "GlobalGeometryRules" and
+                str(field(obj,"coordinatesystem").get("value")).casefold()=="world" for obj in after_objects)
     window_kind = "OS:SubSurface" if osm else "FenestrationSurface:Detailed"
     windows = {obj["name"]: obj for obj in after_objects if obj["type"] == window_kind}
     shades = {obj["name"]: obj for obj in after_objects if obj["type"] in types}
     if len(shades) != sum(obj["type"] in types for obj in after_objects):
         raise ModelError("Duplicate overhang geometry.")
-    multiple = isinstance(prepared, list)
-    targets = prepared if multiple else [prepared]
+    assembly = isinstance(prepared, dict) and "shade" in prepared
+    multiple = assembly or isinstance(prepared, list)
+    targets = prepared["windows"] if assembly else prepared if multiple else [prepared]
+    members = prepared["members"] if assembly else targets
     receipts = receipt["windows"] if multiple else [receipt]
     if multiple:
-        from .glazing import exterior_windows
-        require_coverage(exterior_windows(after), targets, key="name")
+        require_coverage(exterior_windows(after), members, key="name")
+        if assembly:
+            require_coverage(exterior_windows(before),members,key="name")
+            if "origin" in members[0]:
+                expected = exterior_shade.prepare(dict(target=dict(members=members),
+                                                       parameter=dict(shade=prepared["shade"])))
+                if expected != prepared:
+                    raise ModelError("Incomplete shade assignment or changed geometry.")
+            if "origin" in members[0]:
+                for row in members:
+                    win = windows[row["name"]]
+                    parent = linked(win,"surfacename" if osm else "buildingsurfacename",index)
+                    origin = surface_frame(parent,index,osm,world)
+                    points = [exterior_shade.transform(p,origin) for p in vertices(win)]
+                    top,sill = exterior_shade.rectangle(points,row["outward_xy"],row["name"])
+                    if (parent["name"] != row["parent"] or abs(sill-row["sill"])>exterior_shade.EPS or
+                            exterior_shade.signature(top)!=exterior_shade.signature(row["top_edge"])):
+                        raise ModelError(f"Window position changed: {row['name']}")
+            old = {w["name"]:vertices(w) for w in exterior_windows(before)}
+            if any(old.get(w["name"]) != vertices(w) for w in exterior_windows(after)):
+                raise ModelError("Shading changed an exterior opening.")
     if len(receipts) != len(targets):
         raise ModelError("Incomplete overhang receipt.")
     results = []
@@ -140,24 +142,60 @@ def verify(before, after, prepared, receipt):
         shade, window = shades.get(entry["shade"]), windows.get(target["name"])
         if not shade or not window or (shade["type"], shade["name"]) not in modified:
             raise ModelError("Missing window or assigned overhang.")
-        points = modified.pop((shade["type"], shade["name"]))
-        results.append(check_geometry(window, shade, points, target, entry, index, osm))
+        if assembly and field(shade, "transmittanceschedulename").get("value"):
+            raise ModelError("Expected opaque fixed shading.")
+        identity = (shade["type"], shade["name"])
+        if old := target.get("replace"):
+            if old["name"] != shade["name"] or identity not in original:
+                raise ModelError("A planned resize did not preserve the original plate.")
+            previous = original.pop(identity)
+            if osm:
+                previous = [exterior_shade.transform(p,old["origin"]) for p in previous]
+        points = modified.pop(identity)
+        if target.get("replace"):
+            if osm:
+                origin = old["origin"]
+            elif shade["type"] == "Shading:Zone:Detailed":
+                origin = surface_frame(linked(shade,"basesurfacename",index),index,False,world)
+                previous = [exterior_shade.transform(p,origin) for p in previous]
+            else:
+                origin = [0]*4
+            points = [exterior_shade.transform(p,origin) for p in points]
+            if exterior_shade.signature(previous) != exterior_shade.signature(old["points"]):
+                raise ModelError("Original shade geometry changed.")
+        results.append(check_geometry(window, shade, points, target, entry, index, osm, world))
     if modified != original:
         raise ModelError("Pre-existing shading changed.")
     unchanged_bindings(surface_bindings(before), surface_bindings(after))
     if multiple:
-        return {"value": targets[0]["depth"], "target_count": len(results), "shades": results}
+        result = {"value": targets[0]["depth"], "target_count": len(members), "shades": results}
+        if assembly:
+            result.update(shade=prepared["shade"])
+        return result
     return results[0]
 
 
-def check_geometry(window, shade, points, prepared, receipt, index, osm):
+def surface_frame(parent, index, osm, world):
+    if world:
+        return [0]*4
+    space = linked(parent,"spacename" if osm else "zonename",index)
+    if not space:
+        raise ModelError("Unresolved window coordinate system.")
+    return exterior_shade.frame(space)
+
+
+def check_geometry(window, shade, points, prepared, receipt, index, osm, world=False):
     def rounded(items):
         return sorted(tuple(round(coord, 6) for coord in point) for point in items)
     if rounded(points) != rounded(prepared["vertices"]):
         raise ModelError("Overhang coordinates differ from the approved geometry.")
     parent = linked(window, "surfacename" if osm else "buildingsurfacename", index)
+    wall_points = vertices(parent)
+    if "origin" in prepared:
+        origin = surface_frame(parent,index,osm,world)
+        wall_points = [exterior_shade.transform(p,origin) for p in wall_points]
     if parent.get("name") != prepared["parent"] or any(not isclose(a, b, abs_tol=1e-6)
-                                                     for a, b in zip(outward(vertices(parent)), prepared["outward_xy"])):
+                                                     for a, b in zip(outward(wall_points), prepared["outward_xy"])):
         raise ModelError("Window facade or outward direction changed.")
     if osm:
         group = linked(shade, "shadingsurfacegroupname", index)
@@ -170,7 +208,10 @@ def check_geometry(window, shade, points, prepared, receipt, index, osm):
         raise ModelError("Incorrect solar shading reference frame.")
     elif shade["type"] == "Shading:Zone:Detailed":
         base = linked(shade, "basesurfacename", index)
-        if not base or linked(base, "spacename", index).get("name") != receipt["space"]:
+        if prepared.get("replace"):
+            if base.get("name") != prepared["parent"]:
+                raise ModelError("Existing shade assigned to another wall.")
+        elif not base or linked(base, "spacename", index).get("name") != receipt["space"]:
             raise ModelError(f"EnergyPlus overhang base is outside the window space: {base.get('name')}.")
     return {"value": prepared["depth"], "shade": shade["name"], "geometry": points,
             "parent": parent["name"], "facade_azimuth_deg": prepared["facade_azimuth_deg"]}
@@ -178,6 +219,9 @@ def check_geometry(window, shade, points, prepared, receipt, index, osm):
 
 def describe(item):
     target, parameter = item["target"], item["parameter"]
+    if "shade" in parameter:
+        return describe_group(item, f"全楼外窗设置 {parameter['value']:g} m {parameter['shade']['name']}。",
+                              target["basis"] + " 调整已有同向板总深度，保留其余遮阳。", "比较匹配的受晒比例、透射太阳辐射和 SET。")
     if grouped(item):
         return describe_group(item, f"全楼外窗统一增加 {parameter['value']:g} m 水平挑檐。",
                               "按各立面外法线从窗顶边向外挑出。", "检验逐窗透射太阳辐射和 SET 的变化。")

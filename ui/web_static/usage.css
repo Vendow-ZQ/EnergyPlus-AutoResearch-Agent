@@ -1,12 +1,12 @@
 main { max-width:1280px; font-variant-numeric:tabular-nums }
-.heading { display:flex; align-items:center; justify-content:space-between; margin:24px 0 10px }
-h1 { font-size:var(--title-size); letter-spacing:-.6px }
-p { color:var(--muted); font-size:13px; margin:4px 0 }
-details.panel,.empty { margin-top:12px; overflow:hidden }
+.heading { display:flex; align-items:center; justify-content:space-between; margin:var(--space-6) 0 var(--space-3) }
+h1 { font-size:var(--title-size); letter-spacing:var(--heading-tracking) }
+p { color:var(--muted); font-size:13px; margin:var(--space-1) 0 }
+details.panel,.empty { margin-top:var(--space-3); overflow:hidden }
 
 .panel > summary {
   display:grid; grid-template-columns:14px minmax(0,1.5fr) 1fr 1fr 1.1fr;
-  align-items:center; gap:12px; padding:var(--space); cursor:pointer; color:var(--muted); font-size:13px;
+  align-items:center; gap:var(--space-3); padding:var(--panel-inset); cursor:pointer; color:var(--muted); font-size:13px;
 }
 .panel > summary::-webkit-details-marker { display:none }
 .panel > summary::before {
@@ -14,36 +14,70 @@ details.panel,.empty { margin-top:12px; overflow:hidden }
   border-width:0 2px 2px 0; transform:rotate(-45deg);
 }
 details.panel[open] > summary::before { transform:rotate(45deg) }
-.panel > summary:hover,tbody tr:hover { background:var(--bg) }
+details.panel[open] > summary { background:var(--blue-bg) }
+.panel > summary:hover,tbody tr:hover { background:var(--hover) }
+tbody tr:hover td:first-child { background:var(--hover) }
 .panel > summary:focus-visible { outline:2px solid var(--accent); outline-offset:-3px }
-.identity,.panel > summary b { color:var(--ink); font-size:14px; font-weight:650; overflow-wrap:anywhere }
+.identity,.panel > summary b { color:var(--ink); font-size:14px; font-weight:500; overflow-wrap:anywhere }
 .identity small { display:block; color:var(--muted) }
-.panel > summary b { margin-left:4px }
+.panel > summary b { margin-left:var(--space-1) }
 .scroll { overflow:auto; border-top:1px solid var(--line) }
 table { width:100%; font-size:13px; border-collapse:collapse; white-space:nowrap; text-align:right }
-td,th { padding:12px; border-bottom:1px solid var(--line) }
-th { color:var(--muted); background:var(--bg); font-weight:600 }
-td:first-child,th:first-child { text-align:left; position:sticky; left:0; background:var(--panel); padding-left:18px }
+td,th { padding:var(--space-3); border-bottom:1px solid var(--line) }
+th { color:var(--muted); background:var(--bg); font-weight:500 }
+td:first-child,th:first-child { text-align:left; position:sticky; left:0; background:var(--panel); padding-left:var(--space-4) }
 th:first-child { background:var(--bg) }
-tbody tr:first-child td { background:var(--teal-bg); color:var(--teal); font-weight:650 }
+tbody tr:first-child td { background:var(--teal-bg); color:var(--teal); font-weight:500 }
 tbody tr:last-child td { border-bottom:0 }
-.empty { padding:24px }
+.empty { padding:var(--space-6) }
 @media(max-width:960px) {
-  .panel > summary { grid-template-columns:12px 1fr 1fr; gap:8px }
+  .panel > summary { grid-template-columns:12px 1fr 1fr; gap:var(--space-2) }
   .panel > summary span:nth-child(3) { grid-column:2 }
   .panel > summary b { display:block; margin:0 }
 }
 @media(max-width:520px) {
-  .panel > summary { padding:12px; grid-template-columns:12px minmax(0,1fr) minmax(0,1fr) }
+  .panel > summary { padding:var(--space-3); grid-template-columns:12px minmax(0,1fr) minmax(0,1fr) }
   .identity { grid-column:2/-1 }
   .panel > summary span:nth-child(2) { grid-column:2/-1 }
   h1 { font-size:20px }
 }
-.guide { margin: 6px 0 18px; font-size: 13px }
+.guide { margin: var(--space-2) 0 var(--space-6); font-size: 13px }
 .guide summary { color: var(--selected-ink); cursor: pointer; font-weight: 600; width: fit-content }
 .guide p { max-width: 90ch }
-.identity small { font-size: 12px; font-weight: 400; margin-top: 3px }
-details.panel[open] { border-color: var(--line-control) }
+.identity small { font-size: 12px; font-weight: 400; margin-top: var(--space-1) }
+details.panel[open] { border-color: var(--line) }
 .panel > summary span:last-child b { color: var(--teal) }
 tbody td { font-variant-numeric: tabular-nums }
-.meter-note { padding:12px 18px; margin:0; border-top:1px solid var(--line) }
+.meter-note { padding:var(--space-3) var(--space-4); margin:0; border-top:1px solid var(--line) }
+
+.usage-report {
+  max-inline-size: 1240px;
+  margin-inline: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.usage-report td,
+.usage-report th {
+  padding: var(--space-3) var(--space-2);
+}
+
+.usage-report :is(td, th):first-child {
+  padding-inline-start: var(--space-4);
+  z-index: 1;
+}
+
+.usage-report :is(td, th):last-child {
+  padding-inline-end: var(--space-4);
+}
+
+/* Separate durations, token counts and model call counts. */
+.usage-report :is(td, th):nth-child(5),
+.usage-report :is(td, th):nth-child(9) {
+  border-inline-start: 1px solid var(--line);
+  padding-inline-start: var(--space-4);
+}
+
+.usage-report :is(td, th):nth-child(4),
+.usage-report :is(td, th):nth-child(8) {
+  padding-inline-end: var(--space-4);
+}

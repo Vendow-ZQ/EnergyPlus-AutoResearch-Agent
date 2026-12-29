@@ -1,0 +1,17 @@
+{
+  "version": "v1",
+  "method": "replace_same_layer",
+  "thickness_mm": [50, 75, 100],
+  "sources": {
+    "sjg": "https://zjj.sz.gov.cn/attachment/1/1560/1560172/12069562.pdf#page=40",
+    "cp": "https://www.mdpi.com/2075-5309/13/12/3074#table_body_display_buildings-13-03074-t003",
+    "flat_roof": "https://www.rockwool.com/syssiteassets/rw-sa/technical-resources/anz-brochure-flatroof-.pdf%3Ff%3D20240128172335#page=5",
+    "xps_detail": "https://zjjcmspublic.oss-cn-hangzhou-zwynet-d01-a.internet.cloud.zj.gov.cn/jcms_files/jcms1/web3609/site/attach/0/8af856bfb3bb4c56b18014352db1a3c3.pdf#page=3",
+    "eps_detail": "https://chemicals.basf.com/dam/jcr%3A22f4a708-9c17-4a73-8167-67e63a90f7ef/basf/chemicals/global/petrochemicals/styrenics-europe/New/Bau/Anwendungen/D105_neopor_ernst_und_sohn_flatroof_2017_EN.pdf"
+  },
+  "boards": [
+    {"material_id":"eps","name":"白色模塑聚苯板 EPS","conductivity_w_mk":0.039,"density_kg_m3":20,"specific_heat_j_kgk":1500,"cp_row":"EW-5","detail":"eps_detail"},
+    {"material_id":"xps","name":"带表皮挤塑聚苯板 XPS","conductivity_w_mk":0.030,"density_kg_m3":35,"specific_heat_j_kgk":1500,"cp_row":"R1","detail":"xps_detail"},
+    {"material_id":"mw","name":"屋面岩棉板","conductivity_w_mk":0.041,"density_kg_m3":120,"specific_heat_j_kgk":840,"cp_row":"EW-1","detail":"flat_roof"}
+  ]
+}

@@ -25,7 +25,13 @@ def edit_surface(model, args, cache)
   unless assembly
     isolated = material.clone(model).to_StandardOpaqueMaterial.get
     isolated.setName("#{surface.nameString} isolated #{args.fetch('material_label')}")
-    valid = if operation == 'solar_absorptance'
+    valid = if %w[board insert_board].include?(operation)
+              board = args.fetch('value')
+              isolated.setThickness(board.fetch('thickness')) &&
+                isolated.setConductivity(board.fetch('conductivity')) &&
+                isolated.setDensity(board.fetch('density')) &&
+                isolated.setSpecificHeat(board.fetch('specificheat'))
+            elsif operation == 'solar_absorptance'
               isolated.setSolarAbsorptance(args.fetch('value'))
             else
               isolated.setThickness(args.fetch('value'))
@@ -34,7 +40,7 @@ def edit_surface(model, args, cache)
 
     assembly = original.clone(model).to_Construction.get
     assembly.setName("#{surface.nameString} isolated #{args.fetch('construction_label')}")
-    valid = operation == 'insert' ? assembly.insertLayer(position, isolated) : assembly.setLayer(position, isolated)
+    valid = %w[insert insert_board].include?(operation) ? assembly.insertLayer(position, isolated) : assembly.setLayer(position, isolated)
     raise 'Unable to isolate the requested layer' unless valid
     cache[key] = [assembly, isolated]
   end

@@ -19,8 +19,8 @@ from ..llm.config import list_chat_models
 from ..metrics.retrofit_evaluation import annual_deltas
 from ..research.activity import activity_after
 from ..research.compare_fidelity import latest_confirmed
-from ..research.memory import archive
-from ..research import matrix_job
+from ..research.memory import archive, memory_records, set_enabled
+from ..research import matrix_job, research_job
 from ..research.design_space import capabilities
 from ..research.retrofit_options import frozen_options
 from ..research.application import active_glazing_job, study_status
@@ -34,8 +34,10 @@ from ..workspace import candidate_lock
 
 
 STATIC = Path(__file__).with_name("web_static")
-ROUTE = re.compile(r"/api/batches/([A-Za-z0-9][A-Za-z0-9_.-]{0,127})(?:/(stop|resume|extend|replay|prepare|planner|activity|delete|outage-curve|memory|confirmation|matrix))?")
+ROUTE = re.compile(r"/api/batches/([A-Za-z0-9][A-Za-z0-9_.-]{0,127})(?:/(stop|resume|extend|replay|prepare|planner|activity|delete|outage-curve|memory|confirmation|matrix|research))?")
 ASSETS = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
+          "/research.js": ("research.js", "text/javascript"),
+          "/research.css": ("research.css", "text/css"),
           "/context.js": ("context.js", "text/javascript"),
           "/context.css": ("context.css", "text/css"),
           "/select.js": ("select.js", "text/javascript"),
@@ -64,7 +66,7 @@ def show_interruption(state, driver_active, live):
 def batch_summary(path, inode, size, modified, changed):
     """Cache lightweight metadata only. Recheck worker liveness on every active poll."""
     data = read_json(path)
-    return {"id": data["study_id"], "title": data.get("title", data["study_id"]),
+    return {"id": data["study_id"], "title": data.get("title") or data["study_id"],
             "description": data.get("description", ""), "kind": data.get("kind", "glazing"),
             "status": data["status"], "created_at": data.get("created_at", "")}
 
@@ -183,7 +185,9 @@ def batch_view(study_id: str) -> dict:
     if state.get("kind") != "outage":
         state = study_status(study_id)
         live = state.get("active_experiment")
-    elif state["status"] not in FINAL:
+    elif state["status"] in FINAL:
+        driver_active = driver_locked(folder)  # independent study arms can still hold the batch lock
+    else:
         driver_active = driver_locked(folder)
         live = outage_job(state)
         show_interruption(state, driver_active, live)
@@ -202,7 +206,7 @@ def workbench_projection(view):
     def option(item):
         return {k:item[k] for k in ("id","type","labels","parameter") if k in item} | {
             "target": {k:v for k,v in item.get("target",{}).items()
-                       if k in {"name","zone","count","represented_count"}}}
+                       if k in {"name","zone","count","represented_count","scope"}}}
 
     def project(row):
         result = dict(row)
@@ -296,11 +300,17 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                     if item["status"] in {"running", "preparing"} and not driver_locked(study_path(item["study"])):
                         item["status"] = "interrupted"
                 if url.path == "/usage":
-                    return self.respond(200, render_batches(data, parse_qs(url.query).get("batch", [None])[0]).encode(), "text/html")
+                    query = parse_qs(url.query)
+                    html = render_batches(data, query.get("batch", [None])[0],
+                                          language=query.get("lang", ["en"])[0])
+                    return self.respond(200, html.encode(), "text/html")
                 return self.reply(200, data)
             if url.path == "/api/replications":
                 from ..research.replication import replications
                 return self.reply(200, replications())
+            if url.path == "/api/memories":
+                from ..research.notebook import notebook
+                return self.reply(200, notebook())
             if url.path == "/api/context":
                 from ..research.evidence import ledger
                 return self.reply(200, ledger())
@@ -329,6 +339,8 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                     if parse_qs(url.query).get("view") == ["workbench"]:
                         view = workbench_projection(view)
                     return self.reply(200, view)
+                if match[2] == "research":
+                    return self.reply(200, research_job.sessions(match[1], parse_qs(url.query).get("session", [None])[0]))
                 if match[2] == "confirmation":
                     require_visible_study(study_path(match[1]))
                     return self.reply(200, latest_confirmed(match[1]))
@@ -357,12 +369,34 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             payload = json.loads(self.rfile.read(length))
             if not isinstance(payload, dict):
                 raise ModelError("请求需要 JSON 对象。")
+            if self.path == "/api/memories/reflect":
+                from ..research.reflection import destination, refresh
+                batch = payload.get("batch")
+                if (not any(r["batch"] == batch and r["enabled"] for r in memory_records())
+                        or payload.get("destination") != destination(batch)):
+                    raise ModelError("Memory source or model changed.")
+                report = refresh(batch, retry=True)
+                return self.reply(200, {"status": report["status"] if report else "failed"})
+            if self.path == "/api/memories":
+                if (set(payload) != {"batch", "enabled"}
+                        or not any(item["batch"] == payload["batch"] for item in memory_records())):
+                    raise ModelError("找不到可管理的实验记忆。")
+                set_enabled(payload["batch"], payload["enabled"])
+                return self.reply(200, {"batch": payload["batch"], "enabled": payload["enabled"]})
             if self.path == "/api/batches":
                 identity = create_batch(payload)
                 start_driver(identity, prepare_only=True)
                 return self.reply(201, {"id": identity})
             if (match := ROUTE.fullmatch(self.path)) and match[2] not in {None, "activity", "outage-curve", "confirmation"}:
                 identity, action = match.groups()
+                if action == "research":
+                    if set(payload) == {"stop"}:
+                        research_job.stop(identity, payload["stop"])
+                        return self.reply(202, {"id": identity})
+                    try:
+                        return self.reply(202, {"session": research_job.submit(identity, payload)})
+                    except BlockingIOError:
+                        return self.reply(409, {"error": "批次已有任务运行中。"})
                 if action == "matrix":
                     require_visible_study(study_path(identity))
                     if set(payload) == {"stop"}:
@@ -410,6 +444,8 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                     return self.reply(202, {"id": identity})
                 view = batch_view(identity)
                 state = view["state"]
+                if view["driver_active"] and state["status"] not in {"running", "preparing", "stopping"}:
+                    return self.reply(409, {"error": "批次已有任务运行中。"})
                 baseline_status = state.get("baseline_status")
                 if action == "prepare":
                     if not baseline_status or baseline_status == "ready" or view["driver_active"]:

@@ -23,7 +23,22 @@ class RecordRetrofitOutputs < OpenStudio::Measure::EnergyPlusMeasure
 
       [object.getString(0).to_s.upcase, object.getString(1).to_s.upcase]
     end
-    JSON.parse(runner.getStringArgumentValue('config_json', args)).each do |key, variable|
+    config = JSON.parse(runner.getStringArgumentValue('config_json', args))
+    if config.is_a?(Hash)
+      raise 'Unexpected shade method' unless config.fetch('shadow') == 'PixelCounting512'
+      settings = workspace.getObjectsByType('ShadowCalculation'.to_IddObjectType)
+      raise 'Multiple shadow settings' if settings.size > 1
+      if settings.empty?
+        shadow = OpenStudio::IdfObject.load('ShadowCalculation,PixelCounting,Periodic,20,15000,SutherlandHodgman,512;').get
+        raise 'Cannot register shadow solver' if workspace.addObject(shadow).empty?
+      else
+        %w[PixelCounting Periodic 20 15000 SutherlandHodgman 512].each_with_index do |value, i|
+          raise 'Cannot configure shadow solver' unless settings.first.setString(i, value)
+        end
+      end
+      config = config.fetch('outputs')
+    end
+    config.each do |key, variable|
       next if present.include?([key.upcase, variable.upcase]) || present.include?(['*', variable.upcase])
 
       input = OpenStudio::IdfObject.load("Output:Variable,#{key},#{variable},Timestep;").get

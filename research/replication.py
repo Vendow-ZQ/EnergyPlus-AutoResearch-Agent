@@ -105,11 +105,15 @@ def read_campaign(folder):
 
 
 def replications():
+    from .memory import disabled_sources
+    disabled = disabled_sources()
     results, excluded = [], []
     for path in sorted(workspace_path("workbench/campaigns").glob("*/manifest.json")):
         if path.resolve()!=path or not valid_id(path.parent.name):
             continue
         try:
+            if disabled.intersection(read_json(path.parent / "protocol.json")["anchors"]):
+                continue
             results.append(read_campaign(path.parent))
         except (ValueError, OSError, TypeError, KeyError, IndexError, RuntimeError, StopIteration):
             excluded.append(path.parent.name)

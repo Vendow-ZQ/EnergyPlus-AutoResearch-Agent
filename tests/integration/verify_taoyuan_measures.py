@@ -3,7 +3,9 @@
 import argparse
 import json
 
-from agent.energyplus.catalog import get_model
+from agent.energyplus.catalog import get_model, read_json
+from agent.energyplus.run_state import experiment_folder
+from agent.research.baselines import baseline_conditions
 from agent.energyplus.experiment_models import build_experiment_model
 from agent.energyplus.inspection import input_path
 from agent.energyplus.measures import implementation
@@ -34,13 +36,17 @@ def submit(*, outputs=OUTPUTS, **values):
     return {"candidate_id": receipt["candidate_id"], "run_id": receipt["run_id"]}
 
 
-def verify(kind: str, target: str, value: float, candidate_id: str, baseline_id: str, *, revision=None, whole=False):
+def verify(kind: str, target: str, value: float, candidate_id: str, baseline_id: str, *, revision=None, whole=False,
+           product_id=None, run_id="outage", timeout_seconds=1800):
     registration = {**MODEL, "revision": revision or MODEL["revision"]}
     model = get_model(**registration)
     measure = implementation(kind)
     options = measure.whole_building_options(model) if whole else measure.options(model, None, CASE["zones"])
-    item = next(option for option in options
-                if option["target"]["name"] == target and option["parameter"]["value"] == value)
+    matches = [o for o in options if o["target"]["name"] == target and o["parameter"]["value"] == value
+               and (product_id is None or o["parameter"].get("product", {}).get("id") == product_id or o["id"] == product_id)]
+    if len(matches) != 1:
+        raise ValueError("Select one matching option. For shared values specify --product-id.")
+    item = matches[0]
     identity = {**registration, "plan_id": candidate_id}
     change, evidence, hypothesis = measure.describe(item)
     if find_saved_plan(**identity) is None:
@@ -51,14 +57,23 @@ def verify(kind: str, target: str, value: float, candidate_id: str, baseline_id:
     request = {**identity, "candidate_id": candidate_id, "measure_numbers": [1], "measure": item}
     built = build_experiment_model(request, baseline_model=model)
     outputs = OUTPUTS
-    if revision:
+    if kind == "wall_insulation" and "board" in item["parameter"]:
+        from agent.energyplus.measures import diagnostic_outputs
+        outputs = diagnostic_outputs([item], CASE["zones"])
+    elif revision:
         from agent.energyplus import roof_pv, timed_cooling
         outputs = [*OUTPUTS, [timed_cooling.SETPOINT, "Schedule Value"], [timed_cooling.AC, "Schedule Value"],
                    *map(list, roof_pv.diagnostics(item if kind == "roof_pv" else None))]
     elif kind == "roof_pv":
         outputs = [*OUTPUTS, *map(list, measure.diagnostics(item))]
-    baseline = submit(**registration, run_id=baseline_id, outputs=outputs)
-    candidate = submit(candidate_id=candidate_id, run_id="outage", outputs=outputs)
+    baseline = submit(**registration, run_id=baseline_id, outputs=outputs, timeout_seconds=timeout_seconds)
+    if kind == "wall_insulation" and "board" in item["parameter"]:
+        stored = read_json(experiment_folder(baseline["candidate_id"], baseline_id) / "experiment.json")
+        expected = baseline_conditions(model, dict(CASE, diagnostic_outputs=outputs))
+        changed = [key for key, value in expected.items() if stored.get(key) != value]
+        if changed:
+            raise ValueError(f"Baseline mismatch before candidate submission: {changed}. Use a new --baseline-id.")
+    candidate = submit(candidate_id=candidate_id, run_id=run_id, outputs=outputs, timeout_seconds=timeout_seconds)
     print(json.dumps({"built": built["candidate_record"], "baseline": baseline, "candidate": candidate}), flush=True)
     before, _, before_idf = artifacts(baseline)
     after, _, after_idf = artifacts(candidate)
@@ -78,7 +93,7 @@ def verify(kind: str, target: str, value: float, candidate_id: str, baseline_id:
               "baseline_result": before.state["result"], "candidate_result": after.state["result"],
               "audit": after.audit, "read_back": read_back, "physics": proof,
               "evaluation": review["evaluation_record"], "SET": review["metrics"][CASE["zones"][0]]["SET"]}
-    artifact = folder / "experiments/outage/measure-acceptance-set.json"
+    artifact = after.job_folder / "measure-acceptance-set.json"
     atomic_text(artifact, json.dumps(report, ensure_ascii=False, indent=2) + "\n")
     print(display_path(artifact), flush=True)
     if any(row["status"] != "measured" for row in proof["outputs"]):
@@ -94,8 +109,14 @@ def main():
     parser.add_argument("--baseline-id", default="b518-retrofit-physics-01")
     parser.add_argument("--revision")
     parser.add_argument("--whole", action="store_true")
+    parser.add_argument("--product-id")
+    parser.add_argument("--run-id", default="outage", help="Use a new ID to retain a previous failed attempt.")
+    parser.add_argument("--timeout-seconds", type=int, default=1800)
     args = parser.parse_args()
-    verify(args.kind, args.target, args.value, args.candidate_id, args.baseline_id, revision=args.revision, whole=args.whole)
+    if not 1 <= args.timeout_seconds <= 7200:
+        parser.error("Timeout must be in [1,7200].")
+    verify(args.kind, args.target, args.value, args.candidate_id, args.baseline_id, revision=args.revision, whole=args.whole,
+           product_id=args.product_id, run_id=args.run_id, timeout_seconds=args.timeout_seconds)
 
 
 if __name__ == "__main__":

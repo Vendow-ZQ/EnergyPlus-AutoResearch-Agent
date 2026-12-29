@@ -45,7 +45,7 @@ def read_osm(path: Path) -> dict:
             env=command_environment(),
             capture_output=True,
             text=True,
-            timeout=45,
+            timeout=1200 if path.stat().st_size > 5_000_000 else 240,
             check=False,
         )
         if result.returncode or not output.is_file():

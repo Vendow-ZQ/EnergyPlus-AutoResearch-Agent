@@ -151,6 +151,10 @@ def evaluate_retrofit(values: dict) -> dict:
     record = {"version": 1, "evaluation_id": f"evaluation-{key}", "scenario": scenario, "plan": candidate["plan"],
               "metric_profile": profile, "measure_numbers": candidate["measure_numbers"], **identity, "conclusion": conclusion,
               "has_incomplete_comparisons": bool(statuses & {"unavailable", "censored"}), "metrics": differences}
+    if (scenario == "outage" and baseline_run.candidate_id == candidate_run.candidate_id
+            and candidate_run.settings.get("model", {}).get("operations", {}).get("measure")):
+        from .measure_verification import paired_measure_evidence
+        record.update(paired_measure_evidence(baseline_run, candidate_run))
     path.parent.mkdir(parents=True, exist_ok=True)
     status = "evaluated"
     location = display_path(path)

@@ -8,9 +8,10 @@ from copy import deepcopy
 from functools import partial
 from hashlib import sha256
 from itertools import product
-from time import monotonic
+from time import monotonic, time_ns
 from uuid import uuid4
 
+from ..energyplus import inner_balcony
 from ..energyplus.building_scope import grouped
 from ..energyplus.catalog import ModelError, read_json, local_path, valid_id
 from ..energyplus.native import convert_idf, energyplus_executable
@@ -27,6 +28,7 @@ from .store import require_visible_study, save_json, study_path
 from .study_scores import resilience_score
 
 GLASS, ROOF = "window_glazing", "roof_insulation"
+BALCONY_SCREEN_WARMUP_DAYS = 100
 FIELDS = {GLASS: ("WindowMaterial:SimpleGlazingSystem", "solar_heat_gain_coefficient"),
           ROOF: ("Material", "thickness")}
 
@@ -113,17 +115,84 @@ def patch(text, kind, name, value):
     return result
 
 
+def bind_balcony_glass(text, expected, item, glass):
+    """Give only verified panes a new equivalent assembly. Leave shared layers intact."""
+    if not grouped(item) or item["parameter"]["baseline"] is not None:
+        raise ModelError("Expected a whole-building mixed glazing product.")
+    pending = inner_balcony.native_panes(expected, item["target"])
+    construction = "Retrofit Equivalent Window"
+    layer = construction + " Layer"
+    typ, field = FIELDS[GLASS]
+    if construction in expected["Construction"] or layer in expected[typ]:
+        raise ModelError("Retrofit glazing already exists.")
+    props = {"u_factor": glass["u_factor"], field: glass["shgc"],
+             "visible_transmittance": glass["visible_transmittance"]}
+    expected[typ][layer] = props
+    expected["Construction"][construction] = {"outside_layer": layer}
+
+    def replace(match):
+        name = match[2].strip()
+        if name not in pending:
+            return match[0]
+        pending.remove(name)
+        expected["FenestrationSurface:Detailed"][name]["construction_name"] = construction
+        return match[1] + construction
+
+    pattern = r"(?m)^(FenestrationSurface:Detailed,.*\n\s*([^,\n]+),.*\n\s*Window,.*\n\s*)[^,\n]+(?=,)"
+    text = re.sub(pattern, replace, text)
+    if pending:
+        raise ModelError("Missing canonical window construction entries.")
+    values = ", ".join(map(str, props.values()))
+    return text + f"\n{typ}, {layer}, {values};\nConstruction, {construction}, {layer};\n"
+
+
 def build(text, model, choices, minutes):
     expected = deepcopy(model)
     if minutes == 10:
         text = patch(text, "Timestep", "", 6)
         next(iter(expected["Timestep"].values()))["number_of_timesteps_per_hour"] = 6
+        if inner_balcony.APERTURE in expected.get("Construction", {}):
+            # At 10 min, the R6 roof variant can still be converging on day 25.
+            # Extend only the blank cap for all arms, preserving both tolerances and EMS.
+            building, = expected["Building"].values()
+            if "maximum_number_of_warmup_days" not in building:
+                text, count = re.subn(r"(?m)^([ \t]*)(?=,[ \t]*!- Maximum Number of Warmup Days\b)",
+                                      lambda m: m[1] + str(BALCONY_SCREEN_WARMUP_DAYS), text)
+                if count != 1:
+                    raise ModelError("Expected a single default warmup limit.")
+                building["maximum_number_of_warmup_days"] = BALCONY_SCREEN_WARMUP_DAYS
     for item in choices:
         typ, field = FIELDS[item["type"]]
-        name = material_key(model, item)
         param = item["parameter"]
+        glass = param.get("product") if item["type"] == GLASS else None
+        if glass is not None:
+            from ..energyplus.glazing import product_id, registered_glass
+            if not registered_glass(glass) or item["id"] != product_id(glass) or glass["shgc"] != param["value"]:
+                raise ModelError("Invalid glazing product or ID.")
+            if any("assembly" in m for m in item["target"]["members"]):
+                text = bind_balcony_glass(text, expected, item, glass)
+                continue
+        name = material_key(model, item)
         if expected[typ][name][field] != param["baseline"]:
             raise ModelError("Baseline value changed.")
+        if item["type"] == ROOF and ("board" in param or item["id"].startswith("roof-")):
+            from ..energyplus.roof_boards import properties, validate
+            values = properties(validate(item))
+            block = (rf"(?m)^({re.escape(typ)},.*\n\s*{re.escape(name)},.*\n[^\n]+\n\s*)"
+                     + r"[\d.eE+-]+(,.*\n\s*)"*3 + r"[\d.eE+-]+(?=,)")
+            text, n = re.subn(block, lambda m: "".join(a+str(b) for a,b in zip(m.groups(), values.values(), strict=True)), text)
+            if n != 1:
+                raise ModelError("Expected a single complete roof material.")
+            expected[typ][name].update(zip(("thickness","conductivity","density","specific_heat"), values.values(), strict=True))
+            continue
+        if glass is not None:
+            block = rf"(?m)^({re.escape(typ)},.*\n\s*{re.escape(name)},.*\n\s*)[\d.eE+-]+(,.*\n\s*)[\d.eE+-]+(,.*\n\s*)[\d.eE+-]+(?=;)"
+            values = (glass["u_factor"], glass["shgc"], glass["visible_transmittance"])
+            text, n = re.subn(block, lambda m: "".join(a + str(b) for a, b in zip(m.groups(), values)), text)
+            if n != 1:
+                raise ModelError("Expected one complete SimpleGlazingSystem record.")
+            expected[typ][name].update(zip(("u_factor", field, "visible_transmittance"), values))
+            continue
         text = patch(text, typ, name, param["value"])
         expected[typ][name][field] = param["value"]
     return text, expected
@@ -182,11 +251,13 @@ def solve(root, run, frozen, executable, weather, raw, model, choices, minutes, 
             save_json(folder / "request.json", dict(inputs=inputs, choices=[c["id"] for c in choices]))
         if convert_idf(folder / "in.idf", executable) != expected:
             raise ModelError("Unexpected change in submitted IDF.")
-        elapsed = None
+        elapsed = solver_start_ns = solver_end_ns = None
         if not cached:
             start = monotonic()
+            solver_start_ns = time_ns()
             code = launch_solver([str(executable), "-w", str(weather), "in.idf"], folder / "in.idf",
                                  folder / "solver.log", run.settings["timeout_seconds"], cancel_file)
+            solver_end_ns = time_ns()
             if code:
                 raise ModelError(f"EnergyPlus exited with code {code}. See {display_path(folder)}/solver.log")
             elapsed = monotonic() - start
@@ -201,6 +272,7 @@ def solve(root, run, frozen, executable, weather, raw, model, choices, minutes, 
             save_json(receipt, dict(attempt=folder.name, inputs=inputs, outputs=outputs))
         return dict(options=[c["id"] for c in choices], coverage={c["type"]: c["target"]["count"] for c in choices},
                     inputs=inputs, outputs=outputs, folder=display_path(folder), cache_hit=cached, solver_s=elapsed,
+                    solver_start_ns=solver_start_ns, solver_end_ns=solver_end_ns,
                     elapsed_s=monotonic()-started, **results)
 
 
@@ -217,10 +289,24 @@ def factorial(rows, index):
     return {"ranking": sorted(scores, key=scores.get, reverse=True), "effects": effects}
 
 
-def run_cell(batch, root, run, frozen, executable, weather, raw, model, minutes, reuse, criteria, cancel_file, choices):
+def prepare_solver(batch, root, run, frozen, executable, weather, idf, minutes, reuse, cancel_file):
+    """Bind one audited environment. The caller chooses individual rows or a full grid."""
+    if minutes == 10:
+        aggregate_weather(weather, batch / "screen.epw")
+        weather = batch / "screen.epw"
+    elif minutes != 1:
+        raise ModelError("Invalid solver timestep.")
+    model = convert_idf(idf, executable)
+    if inner_balcony.APERTURE in model.get("Construction", {}):
+        inner_balcony.inventory(idf)
+    return partial(solve, root, run, frozen, executable, weather, idf.read_text(), model,
+                   minutes=minutes, reuse=reuse, cancel_file=cancel_file)
+
+
+def run_cell(batch, compute, run, criteria, choices):
     path = batch / ("+".join(c["id"] for c in choices) + ".json" if choices else "base.json")
     try:
-        row = solve(root, run, frozen, executable, weather, raw, model, choices, minutes, reuse, cancel_file)
+        row = compute(choices)
         if criteria is not None:
             row["air"] = evaluate_air(row, run, criteria)
         save_json(path, row)
@@ -310,13 +396,8 @@ def matrix(study_id, ids, minutes=10, workers=4, reuse=False, criteria=None, can
                 baseline_idf=fingerprint(idf), minutes=minutes, workers=workers, ids=ids, reuse=reuse,
                 source_weather_sha256=run.settings["weather_sha256"])
     save_json(batch / "design.json", meta)
-    if minutes == 10:
-        aggregate_weather(weather, batch / "screen.epw")
-        weather = batch / "screen.epw"
-    model = convert_idf(idf, executable)
-    raw = idf.read_text()
-
-    execute = partial(run_cell, batch, root, run, frozen, executable, weather, raw, model, minutes, reuse, criteria, cancel_file)
+    compute = prepare_solver(batch, root, run, frozen, executable, weather, idf, minutes, reuse, cancel_file)
+    execute = partial(run_cell, batch, compute, run, criteria)
     with ProcessPoolExecutor(max_workers=min(workers, len(combos)), initializer=_init_worker,
                              initargs=(execute,)) as pool:
         rows = list(pool.map(_apply_cell, combos))

@@ -3,7 +3,9 @@
   "revision": "liyuan_20261111_131704",
   "compatible_revisions": [
     "liyuan_20261211_164209",
-    "liyuan_20261217_030903"
+    "liyuan_20261217_030903",
+    "liyuan_20261227",
+    "liyuan_20261227_r4"
   ],
   "group": "Outdoor Balcony Slabs",
   "slab_count": 28,

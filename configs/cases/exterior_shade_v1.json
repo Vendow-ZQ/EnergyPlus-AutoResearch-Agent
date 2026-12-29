@@ -1,0 +1,10 @@
+{
+  "depths_m": [0.4, 0.6, 0.8],
+  "version": "v1",
+  "basis": "固定不透明外遮阳敏感性试验。水平和侧向挑出长度沿立面外法线量取，组合使用等深板。未评价结构、抗风、安装、采光和气流阻力。",
+  "forms": [
+    {"id":"top","name":"水平挑檐","en":"Overhang","top":true,"sides":false},
+    {"id":"fins","name":"双侧竖板","en":"Paired fins","top":false,"sides":true},
+    {"id":"box","name":"水平挑檐加双侧竖板","en":"Overhang and fins","top":true,"sides":true}
+  ]
+}

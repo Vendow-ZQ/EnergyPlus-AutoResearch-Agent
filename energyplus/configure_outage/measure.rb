@@ -121,7 +121,10 @@ class ConfigureOutage < OpenStudio::Measure::EnergyPlusMeasure
       add(workspace, 'Output:Meter', 'Electricity:Facility', 'Timestep')
       add(workspace, 'Output:SQLite', 'Simple') if objects(workspace, 'Output:SQLite').empty?
     end
-    unless expected_ems.all? { |key| key.start_with?('ACMoistureRemoval_') || key == 'B518 Dynamic Split AC Sensible Removal' }
+    sensible = expected_ems.filter_map do |key|
+      key[/\A(B518|F0[1-5]B5\d{2}) Dynamic Split AC Sensible Removal\z/, 1]
+    end
+    unless expected_ems.count { |key| key.start_with?('ACMoistureRemoval_') } + sensible.length == expected_ems.length
       raise 'Unclassified OtherEquipment in source model'
     end
 
@@ -131,6 +134,14 @@ class ConfigureOutage < OpenStudio::Measure::EnergyPlusMeasure
       outage_schedule(workspace, 'Baseline Audit Window', day, hour, 1, 0)
     else
       add(workspace, 'Schedule:Constant', 'Baseline Grid Available', 'Baseline Binary', 1)
+    end
+    # A standalone translated candidate is inert. Bind the controller to the
+    # very same grid schedule as the outage loads, including multi-day runs.
+    objects(workspace, 'EnergyManagementSystem:Sensor').each do |sensor|
+      next unless sensor.nameString == 'DoorGridAvailable'
+      raise 'Unexpected door grid sensor' unless sensor.getString(1).to_s == 'Always On Fraction' &&
+                                                sensor.getString(2).to_s == 'Schedule Value'
+      raise 'Cannot bind door outage signal' unless sensor.setString(1, 'Baseline Grid Available')
     end
     output(workspace, 'Baseline Grid Available', 'Schedule Value')
     output(workspace, 'Environment', 'Site Outdoor Air Barometric Pressure')
@@ -180,19 +191,46 @@ class ConfigureOutage < OpenStudio::Measure::EnergyPlusMeasure
       raise 'Unexpected moisture program count' unless wet_coils.length == expected_ems.count { |name| name.start_with?('ACMoistureRemoval_') }
 
       wet_coils.each do |program|
+        # Dynamic Liyuan cooling uses one demand for sensible and latent removal.
+        # Gate it before either actuator reads it. Never install a second actuator.
+        code = program.nameString.delete_prefix('WetCoilMoisture')
+        if program.getString(1).to_s.start_with?("SET Err#{code} = ")
+          equipment_name = "ScheduledCoolingExtraction_#{code.sub(/R/, '_R')}"
+          matches = actuators.select do |item|
+            item.nameString == "CoolPower#{code}" && item.getString(1).to_s == equipment_name &&
+              item.getString(2).to_s.casecmp('OtherEquipment').zero? && item.getString(3).to_s == 'Power Level'
+          end
+          line = "SET MQs#{code} = MQs#{code} * MoistureRuntime#{code}"
+          unless matches.one? && program.getString(4).to_s == line &&
+                 program.getString(5).to_s == "SET CoolPower#{code} = 0 - MQs#{code}" &&
+                 targets.delete(['OtherEquipment', equipment_name])
+            raise "Unexpected shared cooling controller: #{code}"
+          end
+          raise "Could not gate #{code}" unless program.setString(4, "#{line} * BaselinePowerAvailable")
+          next
+        end
         line = program.getString(1).get
         raise "Unexpected wet-coil input: #{program.nameString}" unless line.match?(/^SET MQs\w+ = /i)
         raise "Could not gate #{program.nameString}" unless program.setString(1, "#{line} * BaselinePowerAvailable")
       end
 
-      if expected_ems.include?('B518 Dynamic Split AC Sensible Removal')
-        controller = programs.find { |item| item.nameString == 'B518DynamicController' }
-        raise 'Missing 518 controller' unless controller
-        line_index = (1...controller.numFields).find do |index|
-          controller.getString(index).to_s.strip.casecmp('IF B518Available < 0.5').zero?
+      sensible.each do |prefix|
+        controller = programs.find { |item| item.nameString == "#{prefix}DynamicController" }
+        raise "Missing #{prefix} controller" unless controller
+        target = "#{prefix} Dynamic Split AC Sensible Removal"
+        matches = actuators.select do |item|
+          item.nameString == "#{prefix}CoolingPower" && item.getString(1).to_s == target &&
+            item.getString(2).to_s.casecmp('OtherEquipment').zero?
         end
-        raise 'Missing 518 control branch' unless line_index
-        raise 'Could not gate 518 controller' unless controller.setString(line_index, 'IF (B518Available < 0.5) || (BaselinePowerAvailable < 0.5)')
+        raise "Missing or ambiguous sensible actuator for #{target}" unless matches.length == 1
+        branch = "IF #{prefix}Available < 0.5"
+        line_index = (1...controller.numFields).find do |index|
+          controller.getString(index).to_s.strip.casecmp(branch).zero?
+        end
+        raise "Missing #{prefix} control branch" unless line_index
+        unless controller.setString(line_index, "IF (#{prefix}Available < 0.5) || (BaselinePowerAvailable < 0.5)")
+          raise "Could not gate #{prefix} controller"
+        end
       end
 
       targets.each do |type, key|

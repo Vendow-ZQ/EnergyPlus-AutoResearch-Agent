@@ -1,0 +1,184 @@
+{
+  "model_id": "taoyuan_11a_b_l0",
+  "revision": "taoyuan_20261217_031115",
+  "source": {
+    "Vitro": "https://www.vitroglazings.com/media/xmsegrq0/international-performance-charts.pdf#page=5",
+    "Guardian": "https://www.guardianglass.com/content/dam/guardianindustriesholdings/collateral/ame/Sunguard%20Climaguard%20Product%20Selector%20V4_2024.pdf#page=2"
+  },
+  "basis": "Summer NFRC U (W/m²K), SHGC and visible transmission, insulating glass only, 6 mm / 12 mm air / 6 mm. Screening only. No frames, local market weights or winter U conversion.",
+  "products": [
+    {
+      "id": "vitro-clear",
+      "manufacturer": "Vitro",
+      "family": "clear",
+      "name": "Clear + Clear",
+      "u_factor": 2.85,
+      "shgc": 0.7,
+      "visible_transmittance": 0.79
+    },
+    {
+      "id": "vitro-azuria",
+      "manufacturer": "Vitro",
+      "family": "tinted",
+      "name": "Azuria + Clear",
+      "u_factor": 2.85,
+      "shgc": 0.39,
+      "visible_transmittance": 0.61
+    },
+    {
+      "id": "vitro-atlantica",
+      "manufacturer": "Vitro",
+      "family": "tinted",
+      "name": "Atlantica + Clear",
+      "u_factor": 2.85,
+      "shgc": 0.41,
+      "visible_transmittance": 0.6
+    },
+    {
+      "id": "vitro-solarban-60-(2)-clear",
+      "manufacturer": "Vitro",
+      "family": "coated",
+      "name": "Solarban 60 (2) Clear + Clear",
+      "u_factor": 1.6,
+      "shgc": 0.39,
+      "visible_transmittance": 0.7
+    },
+    {
+      "id": "vitro-solarban-60-(2)-optigray",
+      "manufacturer": "Vitro",
+      "family": "coated",
+      "name": "Solarban 60 (2) Optigray + Clear",
+      "u_factor": 1.6,
+      "shgc": 0.3,
+      "visible_transmittance": 0.5
+    },
+    {
+      "id": "vitro-solarban-60-(2)-solargray",
+      "manufacturer": "Vitro",
+      "family": "coated",
+      "name": "Solarban 60 (2) Solargray + Clear",
+      "u_factor": 1.6,
+      "shgc": 0.25,
+      "visible_transmittance": 0.35
+    },
+    {
+      "id": "vitro-solarban-67-(2)-clear",
+      "manufacturer": "Vitro",
+      "family": "coated",
+      "name": "Solarban 67 (2) Clear + Clear",
+      "u_factor": 1.6,
+      "shgc": 0.29,
+      "visible_transmittance": 0.54
+    },
+    {
+      "id": "guardian-sn-40-t",
+      "manufacturer": "Guardian",
+      "family": "coated",
+      "name": "SN 40 T + Clear",
+      "u_factor": 1.59,
+      "shgc": 0.22,
+      "visible_transmittance": 0.4,
+      "coating_surface": 2,
+      "substrate": "Clear"
+    },
+    {
+      "id": "guardian-sn-50-t",
+      "manufacturer": "Guardian",
+      "family": "coated",
+      "name": "SN 50 T + Clear",
+      "u_factor": 1.57,
+      "shgc": 0.26,
+      "visible_transmittance": 0.48,
+      "coating_surface": 2,
+      "substrate": "Clear"
+    },
+    {
+      "id": "guardian-sn-60-t",
+      "manufacturer": "Guardian",
+      "family": "coated",
+      "name": "SN 60 T + Clear",
+      "u_factor": 1.57,
+      "shgc": 0.32,
+      "visible_transmittance": 0.61,
+      "coating_surface": 2,
+      "substrate": "Clear"
+    },
+    {
+      "id": "guardian-sn-66-t",
+      "manufacturer": "Guardian",
+      "family": "coated",
+      "name": "SN 66 T + Clear",
+      "u_factor": 1.56,
+      "shgc": 0.34,
+      "visible_transmittance": 0.66,
+      "coating_surface": 2,
+      "substrate": "Clear"
+    },
+    {
+      "id": "guardian-sn-70-t",
+      "manufacturer": "Guardian",
+      "family": "coated",
+      "name": "SN 70 T + Clear",
+      "u_factor": 1.58,
+      "shgc": 0.38,
+      "visible_transmittance": 0.69,
+      "coating_surface": 2,
+      "substrate": "Clear"
+    },
+    {
+      "id": "guardian-sn-grey-50-t",
+      "manufacturer": "Guardian",
+      "family": "coated",
+      "name": "SN Grey 50 T + Clear",
+      "u_factor": 1.59,
+      "shgc": 0.25,
+      "visible_transmittance": 0.46,
+      "coating_surface": 2,
+      "substrate": "Clear"
+    },
+    {
+      "id": "guardian-neutral-plus-50",
+      "manufacturer": "Guardian",
+      "family": "coated",
+      "name": "Neutral Plus 50 + Clear",
+      "u_factor": 1.63,
+      "shgc": 0.32,
+      "visible_transmittance": 0.48,
+      "coating_surface": 2,
+      "substrate": "Clear"
+    },
+    {
+      "id": "guardian-snx-50-ht",
+      "manufacturer": "Guardian",
+      "family": "extra-selective",
+      "name": "SNX 50 HT + Clear",
+      "u_factor": 1.54,
+      "shgc": 0.23,
+      "visible_transmittance": 0.49,
+      "coating_surface": 2,
+      "substrate": "ExtraClear"
+    },
+    {
+      "id": "guardian-snx-60-ht",
+      "manufacturer": "Guardian",
+      "family": "extra-selective",
+      "name": "SNX 60 HT + Clear",
+      "u_factor": 1.54,
+      "shgc": 0.26,
+      "visible_transmittance": 0.59,
+      "coating_surface": 2,
+      "substrate": "ExtraClear"
+    },
+    {
+      "id": "guardian-snx-70-ht",
+      "manufacturer": "Guardian",
+      "family": "extra-selective",
+      "name": "SNX 70 HT + Clear",
+      "u_factor": 1.54,
+      "shgc": 0.29,
+      "visible_transmittance": 0.67,
+      "coating_surface": 2,
+      "substrate": "ExtraClear"
+    }
+  ]
+}

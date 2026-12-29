@@ -1,3 +1,4 @@
+import {installResearch} from "./research.js";
 import {installContext} from "./context.js";
 import createMarkdown from "./markdown-it-15.0.3.mjs";
 import {enhanceSelect, syncSelect} from "./select.js";
@@ -15,6 +16,15 @@ const staticTranslations = ["textContent","aria-label","placeholder"].flatMap(at
     if (attribute === "textContent") return {node,attribute,zh:node.textContent,en:node.dataset.en};
     return {node,attribute,zh:node.getAttribute(attribute),en:node.getAttribute(`data-en-${attribute}`)};
   }));
+
+function boardLabel(b) {
+  return b.name + " " + b.thickness_mm + " mm · R " + b.r_m2k_w + " m²·K/W · U ≈ " + (b.wall_u_est_w_m2k ?? b.roof_u_est_w_m2k) + " W/(m²·K)";
+}
+
+function glazingLabel(g) {
+  return [g.kind === "parametric" ? g.cell + " " + g.role : g.manufacturer, g.name, "U " + g.u_factor + " W/(m²·K)", "SHGC " + g.shgc,
+    "VT " + g.visible_transmittance].join(" · ");
+}
 
 function applyLanguage() {
   document.documentElement.lang = language;
@@ -99,6 +109,10 @@ function localizedNarrative(text) {
   return /\p{Script=Han}/u.test(translated) ? text : translated;
 }
 const programEnglish = {
+  "已读取同工况实验记忆":"Loaded memory from matched experiments",
+  "已更新长期记忆":"Updated long-term memory",
+  "长期记忆生成失败":"Memory reflection failed",
+  "已沉淀实验记忆":"Saved audited experiment memory",
   "提前结束优化":"Optimization ended early",
   "剩余候选均沿已观察到的 SET 退步方向外推。":"All remaining candidates extend trends that worsened SET scores.",
   "正在准备基准":"Preparing baseline", "批次开始运行":"Batch started", "基准已就绪":"Baseline ready",
@@ -274,7 +288,7 @@ async function refresh() {
       current = detail;
       cache = key;
       render();
-    }
+    } else research.load();
   } catch(error) {
     if (selected === selectedAtStart) {
       $("loading").hidden = true;
@@ -301,10 +315,14 @@ function filename(path) {
   return path?.split("/").at(-1);
 }
 
-function titleFor(data) {
-  if (data.state.title) return data.state.title;
-  const prefix = `${data.contract.baseline.title} · ${(data.contract.case.zones || []).map(zone=>zone.split("_").at(-1)).join(" / ") || data.contract.target?.zone?.split("_").at(-1) || t("断电研究","Outage study")}`;
-  return `${prefix}${data.state.study_id.includes("two-day") ? t(" 两轮对照"," · Two-round comparison") : t(" 全时段对照"," · Full-period comparison")}`;
+// Older workbench servers appended the timestamp to a generated scenario label.
+function batchTitle(id, title) {
+  if (/^\d{14}$/.test(id)) return id;
+  return title?.match(/ 断电 · (?:SET|HI) · (\d{14})$/)?.[1] || title || id;
+}
+
+function titleFor({state}) {
+  return batchTitle(state.study_id, state.title);
 }
 
 function experimentAction({state, live, driver_active, remaining_strategies}) {
@@ -321,18 +339,28 @@ function experimentAction({state, live, driver_active, remaining_strategies}) {
 }
 
 function render() {
+  const single = location.hash === "#single";
+  for (const link of document.querySelectorAll(".workspace-tools a")) {
+    if (link.hash === (single ? "#single" : "#research")) link.setAttribute("aria-current","page");
+    else link.removeAttribute("aria-current");
+  }
+  $("research-page").hidden = $("session-controls").hidden = single;
+  $("single-page").hidden = $("single-controls").hidden = !single;
+  research.update(current);
   $("dashboard").hidden = !current;
   $("empty").hidden = Boolean(current || selected);
   if (!current) return;
   const {state, contract} = current;
-  connectActivity(state.study_id);
+  connectActivity(single ? state.study_id : null);
   const config = contract.case;
   const outage = state.kind === "outage";
   $("title").textContent = titleFor(current);
   $("title").title = state.study_id;
   $("batch-description").textContent = state.description || "";
   $("batch-description").hidden = !state.description;
-  $("batch-status").replaceWith(Object.assign(pill(state.status), {id:"batch-status"}));
+  const batchStatus = pill(state.status);
+  if (!single) batchStatus.textContent = t("批次 · ","Batch · ") + status(state.status);
+  $("batch-status").replaceWith(Object.assign(batchStatus, {id:"batch-status"}));
   showError("batch-error",localizeProgramText(state.error));
   const baseline = state.baseline_status;
   const requiresPreparation = baseline && baseline !== "ready";
@@ -344,17 +372,7 @@ function render() {
   actionButton.classList.toggle("danger",action.action === "stop");
   actionButton.classList.toggle("primary",action.action !== "stop");
   $("prepare").hidden = !outage || !requiresPreparation || current.driver_active || state.status === "stopping";
-  const panel = $("research-evidence");
-  panel.hidden = !outage || !config.zones?.length || Boolean(config.annual) || baseline !== "ready";
-  if (panel.dataset.study !== state.study_id) {
-    $("evidence-note").replaceChildren();
-    panel.dataset.study = state.study_id;
-  }
-  const matrixActive = ["queued", "running", "stopping"].includes(current.matrix?.status);
-  if (matrixActive) actionButton.disabled = true;
-  $("archive-episodes").disabled = contract.case.resilience_index !== "SET" ||
-    state.status !== "completed" || current.driver_active || matrixActive;
-  renderMatrix(state,contract,current.matrix,matrixActive);
+  if (["queued", "running", "stopping"].includes(current.matrix?.status)) actionButton.disabled = true;
   $("change-planner").disabled = !outage || Boolean(config.manual_order?.length) || !["ready","paused"].includes(state.status) || current.driver_active;
   const duration = config.outage_hours || 24;
   const length = duration === 168 ? t("断电 7 天","7-day outage") : t(`断电 ${duration} 小时`,`${duration} h outage`);
@@ -376,6 +394,11 @@ function render() {
     }
     return append(el("div"),el("dt",label),field);
   }));
+  if (!single) return;
+  if (current.driver_active && !["running","preparing","stopping"].includes(state.status)) {
+    actionButton.disabled = true;
+    actionButton.textContent = t("批次占用中","Batch busy");
+  }
   renderActivityStatus();
   renderRoundReport();
   syncActivity();
@@ -733,6 +756,7 @@ function renderRoundReport() {
   showReportOptions("report-round",[["0",t("初始分析","Baseline Analysis")],...state.rounds.map(item=>[
     String(item.round),[roundLabel(item.round),localizeMeasure(item.candidate?.target?.name || item.target || item.window),status(item.phase)].filter(Boolean).join(" · "),
   ])],String(number));
+  $("replay-round").disabled = current.driver_active;
   $("replay-round").hidden = state.kind !== "outage" || (!step?.option_id && typeof step?.shgc !== "number") ||
     !["completed","cancelled","failed"].includes(state.status);
 
@@ -774,10 +798,24 @@ function renderRoundReport() {
     const before = parameter.baseline == null ? t("无统一控制", "No common control") : Number.isFinite(parameter.baseline_max)
       ? `${format(parameter.baseline * scale)}–${format(parameter.baseline_max * scale)}`
       : format(parameter.baseline * scale);
-    const values = `${before} → ${format(actual * scale)} ${unit}`.trim();
+    const values = parameter.board ? boardLabel(parameter.board) : parameter.shade ? shadeLabel(parameter.shade) : parameter.policy ? doorPolicy(parameter) : parameter.product ? glazingLabel(parameter.product) : `${before} → ${format(actual * scale)} ${unit}`.trim();
     const {name,zone,count,represented_count:represented} = plan.candidate.target;
     const coverage = count ? t(`${verified?.target_count ?? count} 个模型对象`, `${verified?.target_count ?? count} modeled objects`) : "";
     strategy.append(el("strong", [t(...labels),localizeMeasure(name || plan.target),localizeMeasure(zone),coverage,values].filter(Boolean).join(" · ")));
+    if (parameter.board) {
+      const b = verified?.board ?? parameter.board;
+      if (b.wall_u_est_w_m2k) {
+        strategy.append(el("p", t("仅限热工研究，未核定安装系统 · 外抹灰下新增 · 室外修正 λ ", "Behind exterior render · adjusted λ ") +
+          b.nominal_w_mk + " × " + b.outdoor_factor + " = " + b.conductivity_w_mk + " W/(m·K)", "evidence"));
+      }
+      strategy.append(el("p", [b.id, plan.submitted_input?.actual_idf?.board ? t("已回读实投 IDF","Submitted IDF verified") : t("设计值","Proposed"),
+        t("基准","Baseline") + " " + before + " mm · U ≈ " + b.baseline_u_est_w_m2k + " W/(m²·K)"].join(" · "), "evidence"));
+      strategy.append(el("p", `λ ${b.conductivity_w_mk} W/(m·K) · ρ ${b.density_kg_m3} kg/m³ · c ${b.specific_heat_j_kgk} J/(kg·K) · ${b.basis}`, "evidence"));
+    }
+    if (parameter.product) {
+      const g = parameter.product;
+      strategy.append(el("p", [g.assembly, g.basis, g.reference].join(" · "), "evidence"));
+    }
     if (represented && represented !== count) {
       strategy.append(el("p",t(`按登记模型的楼层倍率，代表 ${represented} 个阳台。`, `Represents ${represented} balconies across all floors.`),"evidence"));
     }
@@ -789,6 +827,11 @@ function renderRoundReport() {
         ? `${format(row.baseline.mean)} → ${format(row.candidate.mean)} ${row.unit}`.trim()
         : t("输出不可用", "Output unavailable");
       strategy.append(el("p", `${row.key} · ${row.variable} · ${row.window} · ${measurement}`, "evidence"));
+      if (row.flux_wh_m2) {
+        const {baseline, candidate} = row.flux_wh_m2;
+        const pair = key => format(baseline[key]) + " → " + format(candidate[key]);
+        strategy.append(el("p", "06–18 " + pair("net_06_18") + " · 18–06 " + pair("net_18_06") + " Wh/m²", "evidence"));
+      }
     }
   } else if (plan?.measure_type === "roof_insulation") {
     const verified = plan.build?.verification?.roof_insulation;
@@ -801,9 +844,15 @@ function renderRoundReport() {
     }
   } else if (plan?.measure_type === "window_glazing") {
     const actual = plan.build?.verification?.glazing?.[0]?.after?.shgc ?? plan.parameter.value;
-    strategy.append(el("strong",`${t("外窗改造","Window retrofit")} · ${localizeMeasure(plan.target)} · SHGC ${format(plan.parameter.baseline)} → ${format(actual)}`));
+    const glass = plan.parameter.product;
+    const description = glass ? glazingLabel(glass) : `SHGC ${format(plan.parameter.baseline)} → ${format(actual)}`;
+    strategy.append(el("strong",`${t("外窗改造","Window retrofit")} · ${localizeMeasure(plan.target)} · ${description}`));
   } else if (typeof shgc === "number") {
     strategy.append(el("strong",`${step ? "" : t("首轮假设 · ","First-round hypothesis · ")}${localizeMeasure(target) || t("外窗玻璃","Exterior glazing")} · SHGC ${format(shgc)}`));
+  }
+  if (plan?.parameter?.product?.kind === "parametric") {
+    const glass = plan.parameter.product;
+    strategy.append(el("p", glass.assembly + "。" + glass.basis, "evidence"));
   }
   if (plan?.test) {
     const v = plan.verification_result;
@@ -1087,6 +1136,11 @@ function checked(name) {
 function checkbox(name, value, label, isChecked=false) {
   const input = el("input");
   Object.assign(input,{type:"checkbox",name,value,checked:isChecked});
+  if (name === "zone") {
+    const option = append(el("label"),input,el("span",label));
+    option.title = label;
+    return option;
+  }
   return append(el("label"),input,document.createTextNode(label));
 }
 
@@ -1114,11 +1168,32 @@ function filterZones() {
   }
 }
 
+// In Liyuan, ground-floor R rooms lack paired bathrooms and are not dorms.
+function dormRooms(modelId, zones) {
+  const names = new Set(zones);
+  return new Set(zones.filter(zone => {
+    if (modelId === "taoyuan_11a_b_l0") return /^TZ_F\d+_B\d+$/.test(zone);
+    if (modelId === "liyuan_2_tower") {
+      const room = zone.match(/^(TZ_F\d+)_R(\d+)$/);
+      return room && names.has(room[1] + "_Bath" + room[2]);
+    }
+    return false;
+  }));
+}
+
+function selectZones(matches) {
+  $("zone-filter").value = "";
+  filterZones();
+  for (const input of $("zone-options").querySelectorAll("input")) input.checked = matches(input.value);
+  selectedZonesChanged();
+}
+
 function selectedZonesChanged() {
   const selectedZones = checked("zone");
   const count = selectedZones.length;
-  $("zone-count").textContent = count ? t(`已选 ${count} 个 · ${selectedZones.join("、")}`,
-    `${count} ${count === 1 ? "zone" : "zones"} selected · ${selectedZones.join(", ")}`) :
+  $("zones-none").disabled = !count;
+  $("zone-count").title = selectedZones.join(", ");
+  $("zone-count").textContent = count ? t(`已选 ${count} 个热区`, `${count} ${count === 1 ? "zone" : "zones"} selected`) :
     t("请选择至少一个热区。","Select at least one zone.");
   const bedrooms = new Set(checked("bedroom"));
   $("bedroom-options").replaceChildren(...selectedZones.map(zone=>checkbox("bedroom",zone,zone,bedrooms.has(zone))));
@@ -1174,14 +1249,21 @@ function formError(error) {
 }
 
 let modelOptions = [];
+function shadeLabel(s) {
+  return t(s.name, s.en) + " · " + s.depth_m + " m";
+}
+function doorPolicy(p) {
+  const states = ["Closed", "Open 20:00–08:00", "Open"];
+  return t("内玻璃门" + p.policy + " · 外窗固定开启 50%", "Inner door: " + (p.strategy?.en || states[p.value]) + " · outer sash 50% open");
+}
 function showApplicableOptions() {
   const scenario = {scenario:"outage", outage_date:field("outage_date").value,
                     start_hour:Number(field("start_hour").value), outage_hours:Number(field("outage_hours").value)};
   const applicable = modelOptions.filter(o => !o.required || (!checked("annual_group").length &&
     Object.entries(o.required).every(([k,v])=>scenario[k]===v)));
   $("manual-options").replaceChildren(...applicable.map(({id,parameter:p,labels}) =>
-    el("p", [labels ? t(...labels) : "",id,p.name + " " + p.value + (p.unit === "1" ? "" : " " + p.unit)]
-       .filter(Boolean).join(" · "))));
+    append(el("p"),el("span",labels ? t(...labels) : ""),el("code",id),
+      el("span",p.board ? boardLabel(p.board) : p.shade ? shadeLabel(p.shade) : p.policy ? doorPolicy(p) : p.product ? glazingLabel(p.product) : p.name + " " + p.value + (p.unit === "1" ? "" : " " + p.unit)))));
 }
 
 async function loadTargets() {
@@ -1196,6 +1278,9 @@ async function loadTargets() {
              weather.find(item=>item.id.startsWith(`annual/${model.model_id}/`))?.id);
   field("outage_date").value = model.model_id.startsWith("taoyuan") ? "2026-08-09" : model.model_id.startsWith("liyuan") ? "2023-07-26" : "";
   $("zone-options").replaceChildren();
+  $("bedroom-options").replaceChildren();
+  $("zone-count").title = "";
+  $("zones-all").disabled = $("zones-dorm").disabled = $("zones-none").disabled = true;
   $("zone-count").classList.add("loading-label");
   $("zone-count").textContent = t("正在读取模型热区…","Loading model zones…");
   $("zone-filter").value = "";
@@ -1208,7 +1293,10 @@ async function loadTargets() {
     showApplicableOptions();
     const preferred = data.zones.find(zone=>zone === "TZ_F05_B518" || zone === "TZ_F09_R03");
     const sorted = preferred ? [preferred, ...data.zones.filter(zone=>zone !== preferred)] : data.zones;
-    $("bedroom-options").replaceChildren();
+    const dorms = dormRooms(model.model_id, data.zones);
+    $("zones-all").disabled = !data.zones.length;
+    $("zones-dorm").disabled = !dorms.size;
+    $("zones-dorm").onclick = () => selectZones(zone => dorms.has(zone));
     $("zone-options").replaceChildren(...sorted.map(zone=>checkbox("zone",zone,zone,zone === preferred)));
     selectedZonesChanged();
     $("create-submit").disabled = !data.zones.length;
@@ -1223,16 +1311,9 @@ async function loadTargets() {
   }
 }
 
-async function openCreate(seed=null) {
-  field("memory_keys").value = seed?.key || "";
+async function openCreate() {
+  field("max_rounds").value = field("max_rounds").defaultValue;
   field("manual_order").value = "";
-  field("memory_keys").closest("details").open = Boolean(seed);
-  const c = seed?.case;
-  if (seed) {
-    field("feedback").value = "full";
-    syncSelect(field("feedback"));
-    field("max_rounds").value = "1";
-  }
   formError(null);
   $("create-submit").disabled = true;
   showMetricOptions();
@@ -1242,31 +1323,18 @@ async function openCreate(seed=null) {
     options = await api("/api/options");
     const view = options;
     supportedSearchGoal(view);
-    const pinned = c && view.models.find(m=>m.model_id===c.model_id && m.revision===c.revision);
-    if (seed && !pinned) throw new Error(t("找不到来源模型版本。","Source model revision is unavailable."));
-    setOptions(field("baseline"),view.models.map(row=>[row.id,`${localizeMeasure(row.title)} · ${row.revision}`]),
-               pinned?.id || view.models.findLast(row=>row.model_id.startsWith("taoyuan"))?.id);
-    setOptions(field("planner"),[["reference",referenceStrategy()],...view.planners.map((m,i)=>[String(i),`${m.model} · ${m.profile}`])]);
-    const existing = seed ? [] : checked("annual_group");
+    setOptions(field("baseline"),view.models.map(row=>[row.id,`${localizeMeasure(row.title)} · ${row.revision}${row.preferred_experiment_baseline ? t("（推荐基准）"," (preferred)") : ""}`]),
+               view.models.findLast(row=>row.model_id.startsWith("taoyuan") && row.preferred_experiment_baseline)?.id ??
+               view.models.findLast(row=>row.model_id.startsWith("taoyuan"))?.id);
+    const deepseek = view.planners.findIndex(m => /^deepseek/i.test(m.model));
+    setOptions(field("planner"),[["reference",referenceStrategy()],...view.planners.map((m,i)=>[String(i),`${m.model} · ${m.profile}`])],
+               deepseek >= 0 ? String(deepseek) : "reference");
+    const existing = checked("annual_group");
     $("annual-groups").replaceChildren(...Object.entries(view.annual_groups)
       .map(([key,label])=>checkbox("annual_group",key,t(label,annualGroupLabels[key] || label),existing.includes(key))));
     updateAnnual();
     if (!view.models.length) formError(new Error(t("没有可用的 OpenStudio 基准与 EPW 天气。","No OpenStudio baselines with EPW weather are available.")));
     await loadTargets();
-    if (seed && $("create-dialog").open && field("memory_keys").value===seed.key) {
-      for (const name of ["weather_id","start_hour","outage_hours"]) {
-        field(name).value = String(c[name] ?? (name==="outage_hours"?24:"00"));
-        syncSelect(field(name));
-      }
-      field("outage_date").value = c.outage_date;
-      showApplicableOptions();
-      for (const zone of form.querySelectorAll('input[name="zone"]')) zone.checked=c.zones.includes(zone.value);
-      selectedZonesChanged();
-      if (checked("zone").length!==c.zones.length || !field("weather_id").value) {
-        $("create-submit").disabled=true;
-        formError(new Error(t("来源气象或热区已变更。","The source weather or zone set changed.")));
-      }
-    }
   } catch(error) {formError(error);}
 }
 
@@ -1286,7 +1354,6 @@ form.onsubmit = async (event) => {
                      outage_hours:Number(field("outage_hours").value),zones,
                      feedback:field("feedback").value, search_goal:supportedSearchGoal(options),
                      planner_failure:field("planner_failure").value,
-                     memory_keys:field("memory_keys").value.trim().split(/\s+/).filter(Boolean),
                      manual_order:field("manual_order").value.trim().split(/\s+/).filter(Boolean),
                      max_rounds:Number(field("max_rounds").value),resilience_index:"SET",
                      report_metrics:checked("report_metric"),
@@ -1323,16 +1390,17 @@ let usageRequest;
 async function loadUsage() {
   usageRequest?.abort();
   const request = usageRequest = new AbortController();
-  report.textContent = "Loading usage…";
+  report.textContent = t("正在读取资源消耗…", "Loading usage…");
   try {
-    const response = await fetch("/usage?batch="+encodeURIComponent(selected || ""),{signal:request.signal});
+    const query = new URLSearchParams({batch: selected || "", lang: language});
+    const response = await fetch(`/usage?${query}`, {signal:request.signal});
     if (!response.ok) throw new Error();
     const page = new DOMParser().parseFromString(await response.text(),"text/html");
     const content = page.querySelector(".usage-report");
     if (!content) throw new Error();
     if (!request.signal.aborted) report.replaceChildren(content);
   } catch {
-    if (!request.signal.aborted) report.textContent = "Usage unavailable. Select Refresh to retry.";
+    if (!request.signal.aborted) report.textContent = t("无法读取资源消耗，请刷新重试。", "Usage unavailable. Select Refresh to retry.");
   }
 }
 $("usage-link").onclick = () => { usageDialog.showModal(); loadUsage(); };
@@ -1345,7 +1413,8 @@ const confirmDeleteDialog = $("confirm-delete-dialog");
 let deleteTarget;
 
 function managementRow(batch) {
-  const title = append(el(batch.deleted ? "div" : "button",null,"managed-batch-name"),el("strong",batch.title),pill(batch.status));
+  const name = batchTitle(batch.id, batch.title);
+  const title = append(el(batch.deleted ? "div" : "button",null,"managed-batch-name"),el("strong",name),pill(batch.status));
   if (batch.deleted) {
     title.append(el("small",t("旧归档","Legacy archive"),"evidence"));
   } else {
@@ -1360,11 +1429,11 @@ function managementRow(batch) {
     };
   }
   const button = el("button",t("删除","Delete"),"danger");
-  button.setAttribute("aria-label",t(`删除批次 ${batch.title}`,`Delete batch ${batch.title}`));
+  button.setAttribute("aria-label",t(`删除批次 ${name}`,`Delete batch ${name}`));
   button.onclick = () => {
     deleteTarget = batch;
-    $("delete-batch-context").textContent = t(`将永久删除「${batch.title}」的批次配置、轮次记录、活动日志和模型快照。模型库与独立保存的仿真证据会保留。`,
-      `This will permanently delete the configuration, round records, activity logs, and model snapshot for “${batch.title}”. The model library and separately saved simulation evidence will be kept.`);
+    $("delete-batch-context").textContent = t(`将永久删除「${name}」的批次配置、轮次记录、活动日志和模型快照。模型库与独立保存的仿真证据会保留。`,
+      `This will permanently delete the configuration, round records, activity logs, and model snapshot for “${name}”. The model library and separately saved simulation evidence will be kept.`);
     deleteDialog.returnValue = "cancel";
     deleteDialog.showModal();
   };
@@ -1423,6 +1492,8 @@ $("delete-batch-form").onsubmit = async event => {
 };
 for (const id of ["close-create","cancel-create"]) $(id).onclick = () => $("create-dialog").close();
 field("baseline").onchange = loadTargets;
+$("zones-all").onclick = () => selectZones(() => true);
+$("zones-none").onclick = () => selectZones(() => false);
 $("zone-filter").oninput = filterZones;
 $("zone-options").onchange = selectedZonesChanged;
 $("annual-groups").onchange = () => {updateAnnual(); showApplicableOptions();};
@@ -1550,7 +1621,11 @@ plannerForm.onsubmit = async event => {
     submit.disabled = false;
   }
 };
-for (const select of document.querySelectorAll("select")) enhanceSelect(select);
+const research = installResearch({$,t,api,el,append,pill,format,delta,setOptions,showError,refresh});
+window.addEventListener("hashchange",render);
+for (const select of document.querySelectorAll("select")) {
+  if (!select.closest("#research-page,#session-controls")) enhanceSelect(select);
+}
 applyLanguage();
 $("language-toggle").onclick = () => {
   language = t("en","zh-CN");
@@ -1560,98 +1635,14 @@ $("language-toggle").onclick = () => {
   render();
   refresh();
 };
+render();
 refresh();
 // Keep SSE connected, but skip expensive report polling while the tab is hidden.
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
 setInterval(() => { if (!document.hidden) refresh(); },1600);
 
-$("archive-episodes").onclick = async () => {
-  const id = selected, note = $("evidence-note");
-  note.textContent = t("正在审计批次…","Checking study…");
-  try {
-    const {key} = await api(`/api/batches/${id}/memory`,{confirm:id});
-    if (selected === id) note.textContent = t("新建批次时可填入此记忆哈希 ","Use this hash in a new batch ") + key;
-  } catch (error) { if (selected === id) note.textContent = error.message; }
-};
-$("read-confirmation").onclick = async () => {
-  const id = selected, note = $("evidence-note");
-  note.textContent = t("正在核验 IDF 和 SQL…","Checking IDF and SQL…");
-  try {
-    const data = await api(`/api/batches/${id}/confirmation`);
-    if (selected !== id) return;
-    note.replaceChildren(el("p",t(
-      `最近完成 · ${data.criterion} · 初筛 ${data.screened} 组（复用 ${data.screened_reused}） · 以下为 1 分钟复核（复用 ${data.confirmed_reused}）`,
-      `Latest · ${data.criterion} · ${data.screened} screened (${data.screened_reused} reused) · 1 min confirmation (${data.confirmed_reused} reused)`)));
-    const base = data.rows.find(row => !row.parameters.length);
-    for (const row of data.rows) {
-      const name = row.parameters.map(p=>p.unit === "m" ? format(p.value*1000, "mm") : "SHGC "+format(p.value)).join(" + ") || t("基准","Baseline");
-      const score = format(row.scores.SET) + (row === base ? "" : " ("+delta(row.scores.SET-base.scores.SET)+")");
-      note.append(el("p",`${name} · SET ${score} · ${t("最高室温","Peak air")} ${format(row.air_peak_c)} °C`));
-    }
-    note.append(el("p",data.path));
-  } catch (error) { if (id === selected) note.textContent = error.message; }
-};
-
-function renderMatrix(state,contract,job,active) {
-  const panel = $("matrix-panel"), list = $("matrix-options");
-  const kinds = ["window_glazing","roof_insulation"];
-  const options = (contract.candidates || []).filter(c=>kinds.includes(c.type));
-  panel.hidden = state.status !== "completed" || contract.case.feedback === "masked" ||
-    !kinds.every(kind=>options.some(c=>c.type===kind));
-  $("read-confirmation").disabled = active;
-  if (panel.hidden) return;
-  const key = [state.study_id,job?.job_id,document.documentElement.lang].join("/");
-  if (panel.dataset.key !== key) {
-    panel.dataset.key = key;
-    list.replaceChildren();
-    for (const kind of kinds) {
-      const group = el("fieldset");
-      group.append(el("legend",kind === kinds[0] ? t("全楼外窗 SHGC","All windows · SHGC") : t("全楼屋面保温","All roofs · insulation")));
-      for (const c of options.filter(c=>c.type===kind)) {
-        const p = c.parameter, label = p.unit==="m" ? format(p.value*1000,"mm") : format(p.value);
-        group.append(checkbox("matrix-value",c.id,label,job?.ids.includes(c.id) || false));
-      }
-      list.append(group);
-    }
-  }
-  if (active) panel.open = true;
-  for (const input of list.querySelectorAll("input")) input.disabled = active;
-  const selectedIds = () => [...list.querySelectorAll("input:checked")].map(c=>c.value);
-  const update = () => {
-    const ids = selectedIds();
-    const [a,b] = kinds.map(kind=>options.filter(c=>c.type===kind && ids.includes(c.id)).length);
-    const count = (a+1)*(b+1);
-    $("matrix-count").textContent = t(`${count} 组初筛，含基准 · 4 组原步长复核`,`${count} screening cases including baseline · 4 confirmations`);
-    $("matrix-submit").disabled = active || !a || !b;
-  };
-  list.onchange = update;
-  update();
-  $("matrix-resume").hidden = !["interrupted","failed","cancelled"].includes(job?.status);
-  $("matrix-stop").hidden = !active || job?.status === "stopping";
-  const phase = job?.phase === "confirming" ? t("1 分钟复核","1 min confirmation") : t("10 分钟筛选","10 min screening");
-  $("matrix-status").textContent = job ? [status(job.status),active && phase,job.error].filter(Boolean).join(" · ") : "";
-  const send = async payload => {
-    const id = state.study_id;
-    try {
-      await api(`/api/batches/${id}/matrix`,payload);
-      if (selected === id) {
-        $("evidence-note").replaceChildren();
-        refresh();
-      }
-    } catch(error) { if (selected === id) $("evidence-note").textContent = error.message; }
-  };
-  $("matrix-submit").onclick = () => send({ids:selectedIds()});
-  $("matrix-resume").onclick = () => send({resume:job.job_id});
-  $("matrix-stop").onclick = () => send({stop:job.job_id});
-  if (job?.status === "completed" && panel.dataset.report !== key) {
-    panel.dataset.report = key;
-    $("read-confirmation").click();
-  }
-}
-
 installContext({api, t, el, selected:()=>selected, navigate:(id,round)=>{
+  location.hash = "#single";
   choose(id);
   roundsSelected = round;
-}, transfer:async (key,conditions)=>{
-  await openCreate({key,case:conditions});
 }});

@@ -12,7 +12,17 @@ def finite(n):
 
 def family(option):
     p = option["parameter"]
-    return option["type"], option["target"]["object_id"], p["name"], p["unit"]
+    # Only compare SHGC trends at fixed U and VT.
+    target = option["target"]["object_id"]
+    if p.get("name") == "inner_door_policy":
+        target += "-" + option["id"]  # Categorical strategies have no numeric direction.
+    if shade := p.get("shade"):
+        target += "-" + shade["id"]
+    if board := p.get("board"):
+        target += "-" + board["material_id"]
+    if glass := p.get("product"):
+        target += f"-u{glass['u_factor']}-vt{glass['visible_transmittance']}"
+    return option["type"], target, p["name"], p["unit"]
 
 
 def summarize_metrics(step):

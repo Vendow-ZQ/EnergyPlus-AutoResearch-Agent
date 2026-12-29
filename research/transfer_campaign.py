@@ -30,6 +30,10 @@ def freeze(path, value):
 
 
 def make_space(options):
+    if any("board" in o["parameter"] for o in options):
+        raise ModelError("Historical thickness-only transfer cannot represent board replacement.")
+    if any("product" in o["parameter"] for o in options):
+        raise ModelError("This legacy transfer protocol requires fixed U and VT, not product substitutions.")
     space = {}
     axes = []
     for kind, name, direction, unit in [(GLASS, "shgc_reduction", -1, "1"), (ROOF, "thickness_increase", 1, "m")]:

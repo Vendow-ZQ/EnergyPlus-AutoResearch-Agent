@@ -117,8 +117,11 @@ def configure_scenario(workflow: Path, folder: Path, spec: dict) -> None:
         shutil.copytree(DIAGNOSTIC_MEASURE, diagnostic)
         if tree_digest(diagnostic) != spec["diagnostic_sha256"]:
             raise ModelError("The diagnostic measure changed after submission.")
+        payload = spec["diagnostic_outputs"]
+        if spec.get("shadow"):
+            payload = dict(shadow=spec["shadow"], outputs=payload)
         osw["steps"].append({"measure_dir_name": diagnostic.name,
-                             "arguments": {"config_json": json.dumps(spec["diagnostic_outputs"])}})
+                             "arguments": {"config_json": json.dumps(payload)}})
     atomic_text(workflow, json.dumps(osw, ensure_ascii=False, indent=2))
 
 
@@ -151,6 +154,9 @@ def audit_simulation(simulation: Path, spec: dict) -> dict:
     end = (simulation / "eplusout.end").read_text()
     if not re.search(r"(?<!\d)0 Severe Errors", end):
         raise ModelError("EnergyPlus reported severe errors. Check eplusout.err.")
+    if spec.get("shadow") and ",PixelCounting,Periodic,20,15000,SutherlandHodgman,512," not in (
+            simulation / "eplusout.eio").read_text():
+        raise ModelError("The paired inner-balcony shading run requires PixelCounting 512 on a graphics host.")
     path = simulation / "eplusout.sql"
     with open_outputs(path) as connection:
         if spec["scenario"] == "annual":
@@ -240,7 +246,10 @@ def diagnostic_conditions(values: dict) -> dict:
         ) for row in outputs
     ):
         raise ModelError("Provide exact safe output keys and EnergyPlus variable names.")
-    return {"diagnostic_outputs": [list(row) for row in sorted({tuple(row) for row in outputs})],
+    shadow = any(variable == "Surface Outside Face Sunlit Fraction"
+                 for key, variable in outputs)
+    return {**({"shadow": "PixelCounting512"} if shadow else {}),
+            "diagnostic_outputs": [list(row) for row in sorted({tuple(row) for row in outputs})],
             "diagnostic_sha256": tree_digest(DIAGNOSTIC_MEASURE)}
 
 
@@ -310,6 +319,16 @@ def run_scenario(values: dict, *, baseline_model=None, cancel_file: Path | None 
         if record.get("verification", {}).get("status") != "verified":
             raise ModelError("Build and verify the retrofit with build_experiment_model before simulation.")
         case = values.get("case", "candidate")
+        # Chat runs the two cases from one verified candidate. Web supplies its
+        # own contract-wide output list, identical across all experiment arms.
+        operation = record.get("operations", {}).get("measure") or {}
+        if (scenario == "outage" and "diagnostic_outputs" not in values
+                and any(k in operation.get("parameter", {}) for k in ("board", "strategy", "shade"))):
+            from .measures import diagnostic_outputs
+            spec.update(diagnostic_conditions({"diagnostic_outputs": diagnostic_outputs([operation], zones)}))
+        if ("timeout_seconds" not in values and scenario == "outage"
+                and any(k in operation.get("parameter", {}) for k in ("strategy", "shade"))):
+            spec["timeout_seconds"] = 7200
         if case == "candidate" and (measure := record.get("operations", {}).get("measure")):
             from .measures import compatible_scenario
             if not compatible_scenario(measure, spec):

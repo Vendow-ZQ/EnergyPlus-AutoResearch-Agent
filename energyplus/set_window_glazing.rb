@@ -24,18 +24,20 @@ def update_window(model, args, cache)
   raise 'The window has no resolved construction.' unless assigned.is_initialized
 
   original = assigned.get.to_Construction
-  unless original.is_initialized && original.get.layers.size == 1
+  overlap = original.is_initialized && original.get.nameString == 'Overlapping Sashes Proxy' &&
+            window.nameString.match?(/\AOverlap(Left|Right)_F0[1-5]_B5\d\d\z/) && original.get.layers.size == 3
+  unless overlap || (original.is_initialized && original.get.layers.size == 1)
     raise 'The window must use a single-layer simple glazing construction.'
   end
 
   existing = original.get.layers[0].to_SimpleGlazing
-  raise 'The window material must be SimpleGlazing.' unless existing.is_initialized
+  raise 'The window material must be SimpleGlazing.' unless overlap || existing.is_initialized
 
-  before = glazing_values(existing.get)
+  before = overlap ? {assembly: original.get.nameString} : glazing_values(existing.get)
   requested = { u_factor: args.fetch('u_factor'), shgc: args.fetch('shgc'),
                 visible_transmittance: args.fetch('visible_transmittance', before[:visible_transmittance]) }
   receipt = { window: window.nameString, object_id: window.handle.to_s, before: before,
-              construction: original.get.nameString, glazing: existing.get.nameString }
+              construction: original.get.nameString, glazing: overlap ? nil : existing.get.nameString }
   return receipt.merge(status: 'unchanged', after: before) if before == requested
 
   key = [original.get.handle.to_s, requested]
@@ -72,6 +74,10 @@ begin
       exterior = model.getSubSurfaces.select do |item|
         %w[FixedWindow OperableWindow Skylight TubularDaylightDome TubularDaylightDiffuser].include?(item.subSurfaceType) &&
           item.surface.is_initialized && item.surface.get.outsideBoundaryCondition == 'Outdoors'
+      end
+      if args['inner_balcony']
+        openings, exterior = exterior.partition { |w| w.nameString.start_with?('Aperture_') }
+        raise 'Expected 130 untouched apertures' unless openings.size == 130
       end
       unless exterior.map { |item| item.handle.to_s }.sort == approved.map { |item| item.fetch('object_id') }.sort
         raise 'The glazing request must cover the entire exterior window inventory.'

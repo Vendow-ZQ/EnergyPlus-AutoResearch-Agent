@@ -86,19 +86,23 @@ def duration(seconds):
     return (f"{hours}h " if hours else "") + f"{minutes:02}m {seconds:02}s"
 
 
-def tokens(row, field):
+def tokens(row, field, zh=False):
+    partial_label = "（部分）" if zh else " (partial)"
     if not row["requests"]:
         return "0" if row["elapsed_s"] is not None else "—"
     if row.get("estimated_totals") and field != "cached_input":
         partial = row["coverage"] + row["estimated_calls"] < row["requests"]
-        return f'≈{row["estimated_totals"][field]:,}' + (" (partial)" if partial else "")
+        return f'≈{row["estimated_totals"][field]:,}' + (partial_label if partial else "")
     if row[field] is None:
-        return "Not reported"
+        return "未上报" if zh else "Not reported"
     partial = row["coverage"] < row["requests"]
-    return f'{row[field]:,}' + (" (partial)" if partial else "")
+    return f'{row[field]:,}' + (partial_label if partial else "")
 
 
-def usage_detail(item, expanded):
+def usage_detail(item, expanded, zh=False):
+    def t(chinese, english):
+        return chinese if zh else english
+
     title = escape(item["title"] or item["study"])
     identity = escape(item["study"])
     if item.get("description"):
@@ -106,53 +110,75 @@ def usage_detail(item, expanded):
     elif title != identity:
         title += f' <small>{identity}</small>'
     count = sum(row["round"] > 0 for row in item["rounds"])
-    status = escape(item["status"].replace("_", " ").capitalize())
-    summary = (f'<summary><span class="identity">{title}</span><span>{status} · {count} round{"s" if count != 1 else ""}</span>'
-               f'<span>Active time <b>{duration(item["elapsed_s"])}</b></span>'
-               f'<span>Tokens <b>{tokens(item, "total")}</b></span></summary>')
+    status = item["status"]
+    status_labels = {
+        "completed": "已完成", "running": "运行中", "preparing": "准备中",
+        "ready": "就绪", "paused": "已暂停", "failed": "失败",
+        "cancelled": "已停止", "interrupted": "已中断", "draft": "草稿",
+    }
+    english_status = status.replace("_", " ").capitalize()
+    status_label = escape(t(status_labels.get(status, english_status), english_status))
+    round_count = t(f"{count} 轮", f"{count} round{'s' if count != 1 else ''}")
+    summary = (
+        f'<summary><span class="identity">{title}</span><span>{status_label} · {round_count}</span>'
+        f'<span>{t("有效耗时", "Active time")} <b>{duration(item["elapsed_s"])}</b></span>'
+        f'<span>Token <b>{tokens(item, "total", zh)}</b></span></summary>'
+    )
 
     def cells(row):
         return [duration(row["elapsed_s"]), duration(row["model_s"]), duration(row["simulation_s"]),
-                tokens(row, "total"), tokens(row, "input"), tokens(row, "output"), tokens(row, "cached_input"),
+                *(tokens(row, field, zh) for field in ("total", "input", "output", "cached_input")),
                 f'{row["coverage"]} / {row["requests"]}', row.get("estimated_calls", 0), row["retries"]]
 
-    rows = [["Batch total", *cells(item)]]
+    rows = [[t("批次合计", "Batch total"), *cells(item)]]
     for row in item["rounds"]:
         n = row["round"]
-        label = {0: "Baseline", -1: "Next proposal"}.get(n, f"Round {n}")
+        label = {0: t("基准", "Baseline"), -1: t("下一轮方案", "Next proposal"), -2: t("记忆反思", "Memory reflection")}.get(n, t(f"第 {n} 轮", f"Round {n}"))
         rows.append([label, *cells(row)])
-    body = table("Stage Active Model Simulation Tokens Input Output Cached Reported/Calls Estimated Retries", rows)
+    body = table(t("阶段 有效耗时 模型 仿真 Token总量 输入 输出 缓存 实报/调用 估算 重试",
+                   "Stage Active Model Simulation Tokens Input Output Cached Reported/Calls Estimated Retries"), rows)
     if item.get("estimated_calls"):
         methods = escape(", ".join(item["estimate_methods"]))
-        reported = f'{item["total"]:,}' if item["total"] is not None else "none"
-        body += (f'<p class="meter-note">Provider-reported tokens: {reported}. '
-                 f'≈ includes {item["estimated_calls"]} locally estimated calls ({methods}). '
-                 'Estimates use visible text only and are not billing counts.</p>')
+        reported = f'{item["total"]:,}' if item["total"] is not None else t("无", "none")
+        count = item["estimated_calls"]
+        note = t(f"服务端上报 Token 数为 {reported}。≈ 包含 {count} 次本地估算（{methods}）。估算基于可见文本，仅供参考。",
+                 f"Provider-reported tokens: {reported}. ≈ includes {count} locally estimated calls ({methods}). "
+                 "Estimates use visible text only and are not billing counts.")
+        body += f'<p class="meter-note">{note}</p>'
     return '<details class="panel"'  + (" open" if expanded else "") + ">" + summary + body + "</details>"
 
 
-def render_batches(data, selected=None):
+def render_batches(data, selected=None, *, language="en"):
+    zh = language == "zh-CN"
+
+    def t(chinese, english):
+        return chinese if zh else english
+
+    title = t("资源消耗", "Time &amp; Tokens")
+    hint = t("有效耗时扣除暂停时间。≈ 表示含本地估算。基准阶段若无模型调用，Token 消耗为 0。",
+             "Active time excludes pauses. ≈ includes local estimates. A baseline without model calls uses 0 tokens.")
+    time_guide = t("有效耗时计至最后一条记录。仿真耗时包含排队时间。模型耗时和仿真耗时均计入有效耗时。",
+                   "Active time ends at the last recorded event. Simulation includes queue time. Model and simulation times are part of active time.")
+    token_guide = t("Token 总量包含输入和输出，缓存已计入输入。实报/调用表示完整回传用量的请求数与请求总数。估算列统计含本地估算的请求。“部分”表示仍有请求用量缺失。横线表示无记录。",
+                    "Tokens include input and output. Cached tokens are counted in input. Reported/Calls compares requests with complete usage to total requests. Estimated counts locally estimated calls. Partial totals omit missing counts. A dash means no recorded activity.")
     items = sorted(data["studies"], key=lambda r: r["study"] != selected)
-    content = "".join(usage_detail(item, i == 0) for i, item in enumerate(items))
+    content = "".join(usage_detail(item, i == 0, zh) for i, item in enumerate(items))
     if not content:
-        content = '<p class="panel empty">No experiment batches yet.</p>'
+        content = f'<p class="panel empty">{t("暂无实验批次。", "No experiment batches yet.")}</p>'
     if data["errors"]:
-        content += f'<p role="alert">Unreadable batches skipped: {len(data["errors"])}</p>'
+        content += f'<p role="alert">{t("已跳过无法读取的批次", "Unreadable batches skipped")} · {len(data["errors"])}</p>'
     return f"""<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Time &amp; Tokens · AutoResearch</title>
+<html lang="{t("zh-CN", "en")}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{title} · AutoResearch</title>
 <link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/usage.css"></head>
 <body><main>
 <header class="topbar"><div class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
 <div><strong>AutoResearch</strong><small>ENERGYPLUS</small></div></div>
-<a class="button-link" href="/">Workbench</a></header>
-<div class="heading"><div><span class="eyebrow">Experiment usage</span><h1>Time &amp; Tokens</h1></div><a class="button-link primary" href="">Refresh</a></div>
-<div class="usage-report"><p class="usage-hint">Active time excludes pauses. ≈ includes local estimates. A baseline without model calls uses 0 tokens.</p>
-<details class="guide"><summary>How usage is measured</summary>
-<p>Active time excludes pauses and ends at the last recorded event. Simulation includes queue time.
-Model and simulation times are part of active time.</p>
-<p>Tokens include input and output. Cached tokens are already counted in input. Reported/Calls counts requests
-with both values. Estimated counts calls with a local estimate. Partial totals exclude missing calls. A dash means no recorded activity.</p></details>
+<a class="button-link" href="/">{t("工作台", "Workbench")}</a></header>
+<div class="heading"><h1>{title}</h1><a class="button-link primary" href="">{t("刷新", "Refresh")}</a></div>
+<div class="usage-report" lang="{t("zh-CN", "en")}"><p class="usage-hint">{hint}</p>
+<details class="guide"><summary>{t("计量说明", "How usage is measured")}</summary>
+<p>{time_guide}</p><p>{token_guide}</p></details>
 {content}</div></main></body></html>"""
 
 

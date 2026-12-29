@@ -27,7 +27,7 @@ EXPECTED_TOOLS = {
     "run_energyplus_experiment", "record_retrofit_plan",
     "build_experiment_model", "run_experiment_simulation", "compute_experiment_metrics", "evaluate_retrofit",
     "read_experiment_evidence", "read_research_context", "list_retrofit_options", "build_registered_retrofit",
-    "plan_retrofit_experiments",
+    "plan_retrofit_experiments", "list_roof_assemblies", "list_wall_assemblies", "list_ventilation_strategies", "list_exterior_shading",
 }
 
 

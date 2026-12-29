@@ -1,0 +1,107 @@
+.workspace-tools {
+  display: flex;
+  gap: 4px;
+}
+.workspace-tools a, .workspace-tools button {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  color: var(--muted);
+  padding: 6px 14px;
+  min-height: var(--control);
+  text-decoration: none;
+  border-radius: var(--pill);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.workspace-tools a:hover { background: var(--soft) }
+.workspace-tools a[aria-current] { color: var(--selected-ink); background: var(--selection); font-weight: 600 }
+#session-controls,.session-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  min-width: 0;
+}
+#session-controls select { max-width: min(100%, 360px); min-height: var(--control) }
+#session-controls button { white-space: nowrap }
+.research-layout {
+  display: grid;
+  grid-template-columns: minmax(320px, 2fr) minmax(0, 3fr);
+  gap: var(--space-5);
+  margin: 12px 0 20px;
+  align-items: start;
+}
+.research-panel {
+  min-width: 0;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  border-radius: var(--radius);
+  overflow-wrap: anywhere;
+  overflow: hidden;
+}
+.research-panel section { padding: var(--panel-inset); line-height: 1.65 }
+.research-panel section + section { border-top: 1px solid var(--line) }
+.research-panel h2 { display: flex; align-items: center; gap: 10px; font-size: var(--section-size) }
+.research-panel h2 b {
+  font: 600 13px/26px var(--font-mono);
+  text-align: center;
+  width: 37px;
+  border-radius: 8px;
+  background: var(--blue-bg);
+  color: var(--blue);
+}
+.research-panel section + section b { background: var(--score-bg); color: var(--caution) }
+.research-panel:last-child h2 b { background: var(--teal-bg); color: var(--teal) }
+.research-panel p,#research-log > p { font-size: 13px; color: var(--muted); margin-top: 8px }
+.research-panel h3 { font-size: 17px; margin-top: 14px }
+.research-panel label { display: grid; gap: 5px; min-width: 0; margin-top: 14px; font-size: 13px; font-weight: 500 }
+.research-panel select, .research-panel textarea { font: 14px/1.5 var(--font-ui); width: 100%; min-height: var(--control) }
+.research-panel textarea { resize: vertical; display: block; margin-top: 14px }
+.design-settings { display: grid; grid-template-columns: 3fr 2fr; gap: 12px }
+.design-table { margin: 18px 0 12px; font-variant-numeric: tabular-nums }
+.design-table table { border-collapse: collapse; width: 100%; font-size: 13px; text-align: left; table-layout: fixed }
+.design-table th { background: var(--soft); font-weight: 500; color: var(--muted) }
+.design-table :is(th,td) { padding: 12px 10px; border-bottom: 1px solid var(--line) }
+.design-table :is(th,td):first-child { width: 42% }
+#design-preview :is(th,td):first-child { width: 20% }
+#research-log td:nth-last-child(-n+2) { font-size: 16px; font-weight: 500 }
+#research-log code { display: block; font: 12px/1.6 var(--font-mono); color: var(--muted); margin-bottom: 4px }
+#research-log summary { cursor: pointer; color: var(--accent); overflow-wrap: anywhere; font-size: 13px }
+#research-log details p { overflow-wrap: anywhere; font-size: 12px }
+.session-summary { margin-bottom: 16px; overflow-wrap: anywhere }
+.session-summary button { margin-inline-start: auto }
+.round-feedback { background: #f4faf7 }
+.round-feedback h3 { margin: 0; color: var(--teal) }
+.round-feedback strong, .research-panel section > strong { display: block; margin-top: 14px }
+#research-start { margin-top: 20px; min-width: 180px }
+#design-gate { background: var(--caution-bg); padding: 12px; color: var(--caution); border-radius: 10px }
+#research-log .form-error { color: var(--danger) }
+@media(max-width:1150px) {
+  .topbar .batch-controls { inline-size: 280px }
+  .workspace-tools a, .workspace-tools button { padding-inline: 8px }
+}
+@media(max-width:1040px) {
+  .topbar { display: grid; grid-template-columns: 1fr auto; padding-block: 12px }
+  .topbar .batch-controls { grid-column: 1 / -1 }
+  .research-layout { grid-template-columns: minmax(0,1fr) }
+}
+@media(max-width:800px) {
+  .topbar { grid-template-columns: minmax(0,1fr) }
+  .topbar .batch-controls { inline-size: 100% }
+  .workspace-tools { padding: 0; border: 0; display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); width: 100% }
+  .workspace-tools a,.workspace-tools button { font-size: 13px; padding-inline: 2px }
+  #session-controls { max-width: 100% }
+  .batch-header { flex-direction: column; align-items: flex-start }
+}
+@media(max-width:520px) {
+  :lang(en).workspace-tools { grid-template-columns: repeat(2,minmax(0,1fr)) }
+  .design-table :is(th,td) { padding: 10px 4px; font-size: 12px }
+  #research-log td:nth-last-child(-n+2) { font-size: 13px }
+  .design-table :is(th,td):first-child { width: 36% }
+  #research-start { width: 100% }
+  #session-controls { width: 100% }
+  #session-controls select { width: 100%; max-width: none }
+}
+.receipt-status.verified { color: var(--teal) }
+.receipt-status.failed,.receipt-status.cancelled { color: var(--danger); font-weight: 600 }

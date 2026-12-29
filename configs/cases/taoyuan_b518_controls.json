@@ -1,6 +1,6 @@
 {
   "model_id": "taoyuan_11a_b_l0",
-  "compatible_revisions": ["taoyuan_20261217_031115"],
+  "compatible_revisions": ["taoyuan_20261217_031115", "taoyuan_20261227_r5", "taoyuan_20261227_r6"],
   "revision": "taoyuan_20261124_105137",
   "window": "Window_F05_B518",
   "zone": "TZ_F05_B518",

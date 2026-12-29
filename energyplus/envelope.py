@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from .catalog import ModelError
+from .catalog import retrofit_profile, ModelError
 from .inspection import field_key, input_path, read_input
 from .openstudio_edit import edit_seed
 
@@ -70,7 +70,7 @@ def edit_opaque_group(seed, targets, kind, operation, value, material_label, con
 
 def approved_revision(model, config):
     return (model.folder.parent.name == config["model_id"]
-            and model.folder.name in (config["revision"], *config.get("compatible_revisions", [])))
+            and retrofit_profile(model) in (config["revision"], *config.get("compatible_revisions", [])))
 
 
 def opaque_targets(model, zones, approval, surface_type, construction_name):

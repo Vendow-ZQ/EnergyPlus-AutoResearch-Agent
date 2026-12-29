@@ -67,7 +67,8 @@ def inventory() -> tuple[list[dict], dict[str, tuple[Path, dict]]]:
             weather[identity] = (path, {"id": identity, "name": path.name, "model_title": row["title"], "start": start, "end": end})
         default_id = f"{key}/{default}"
         if default_id in weather:
-            models.append({**row, "id": key, "weather_id": default_id})
+            model_info = {**row, "id": key, "weather_id": default_id}
+            models.append(model_info)
     return models, weather
 
 

@@ -1,0 +1,27 @@
+{
+  "version": "v1",
+  "method": "insert_under_exterior_render",
+  "thickness_mm": [40,60,80],
+  "sources": {
+    "shenzhen_fall_prevention": "https://zjj.sz.gov.cn/attachment/1/1362/1362732/10873923.pdf#page=14",
+    "gd_quality": "https://www.shanwei.gov.cn/attachment/0/61/61040/1050585.pdf#page=94",
+    "retrofit_example": "https://zjj.fushun.gov.cn/008/20200629/618b23db-c79a-4ad2-982c-be6c4e9f18fc.html",
+    "resilience": "https://www.sciencedirect.com/science/article/pii/S0360132323008338",
+    "retrofit_60mm": "https://zjw.beijing.gov.cn/bjjs/gczj14/zjzbbz/fwxsgc/743864344/743864400/%E5%8C%97%E4%BA%AC%E5%B8%82%E5%9F%8E%E5%B8%82%E6%9B%B4%E6%96%B0%E5%B7%A5%E7%A8%8B%E9%80%A0%E4%BB%B7%E6%8C%87%E6%A0%87%E2%80%94%E2%80%94%E8%80%81%E6%97%A7%E5%B0%8F%E5%8C%BA%E6%94%B9%E9%80%A0%E5%A4%96%E4%BF%9D%E6%B8%A9%E5%B7%A5%E7%A8%8B.pdf#page=4",
+    "sjg": "https://zjj.sz.gov.cn/attachment/1/1560/1560172/12069562.pdf#page=40",
+    "correction": "https://zjj.sz.gov.cn/attachment/1/1560/1560172/12069562.pdf#page=41",
+    "fire": "https://jst.sc.gov.cn/scjst/jsgcxfsyzxzzWsxx/2023/11/20/67491d2844b040cbb81324b61c2ceb99/files/%E3%80%8A%E5%BB%BA%E7%AD%91%E9%98%B2%E7%81%AB%E9%80%9A%E7%94%A8%E8%A7%84%E8%8C%83%E3%80%8B%E8%A7%A3%E8%AF%BB.pdf#page=172",
+    "occupancy": "https://www.fj.gov.cn/hdjl/hdjlzsk/zjt/qt/202407/t20240719_6486012.htm",
+    "mw": "https://www.mdpi.com/2075-5309/13/12/3074",
+    "fg": "https://www.foamglas.com/-/media/project/foamglas/public/shared/files/foamglas-b/foamglas-f/pds/pds-foamglas-f-int-en.pdf#page=2",
+    "wool_detail": "https://zjw.sh.gov.cn/shsd/userfiles/325%E5%B2%A9%E6%A3%89%E6%9D%BF%28%E5%B8%A6%29%E8%96%84%E6%8A%B9%E7%81%B0%E5%A4%96%E5%A2%99%E5%A4%96%E4%BF%9D%E6%B8%A9%E7%B3%BB%E7%BB%9F%E5%BA%94%E7%94%A8%E6%8A%80%E6%9C%AF%E8%A7%84%E7%A8%8B.pdf#page=32",
+    "glass_detail": "https://zjw.sh.gov.cn/shsd/userfiles/2193%E6%B3%A1%E6%B2%AB%E7%8E%BB%E7%92%83%E6%9D%BF%E4%BF%9D%E6%B8%A9%E7%B3%BB%E7%BB%9F%E5%BA%94%E7%94%A8%E6%8A%80%E6%9C%AF%E8%A7%84%E7%A8%8B20160803140610.pdf#page=33",
+    "density": "https://scjgj.chaoyang.gov.cn/html/CYJGJ/202505/0174840451990575.html",
+    "mechanism": "https://www.sciencedirect.com/science/article/pii/S037877881300697X"
+},
+  "boards": [
+    {"material_id":"mw","name":"外墙岩棉板","nominal_w_mk":0.041,"outdoor_factor":1.30,"density_kg_m3":140,"specific_heat_j_kgk":840,"cp_source":"mw","detail":"wool_detail"},
+    {"material_id":"lam","name":"岩棉带","nominal_w_mk":0.045,"outdoor_factor":1.30,"density_kg_m3":100,"specific_heat_j_kgk":840,"cp_source":"mw","detail":"wool_detail"},
+    {"material_id":"fg","name":"泡沫玻璃板","nominal_w_mk":0.050,"outdoor_factor":1.10,"density_kg_m3":140,"specific_heat_j_kgk":1000,"cp_source":"fg","detail":"glass_detail"}
+  ]
+}

@@ -2,6 +2,8 @@
 from datetime import date, timedelta
 import re
 
+from . import inner_balcony, door_controls
+from .catalog import retrofit_profile
 from .building_scope import building_options, describe_group
 from .catalog import ModelError, read_json
 from .envelope import approved_revision, field, surface_bindings, unchanged_bindings
@@ -20,6 +22,12 @@ def member_baseline(row):
 
 
 def options(model):
+    if retrofit_profile(model) == "taoyuan_20261227_r6":
+        yield from door_controls.options(model)
+        return
+    if inner_balcony.registered(model):
+        yield from inner_balcony.options(model)
+        return
     config = read_json(CONFIG)
     if not approved_revision(model, config) or model.folder.name not in config["compatible_revisions"]:
         return
@@ -51,17 +59,33 @@ def options(model):
 
 
 def prepare(model, item):
-    if not any(all(opt[k] == item[k] for k in ("id", "target", "parameter")) for opt in options(model)):
+    # Pre-v1 R6 contracts keep their original fixed-day schedule and IDs.
+    old = (item["parameter"]["name"] == "inner_door_policy" and "strategy" not in item["parameter"]
+           and inner_balcony.registered(model))
+    permitted = inner_balcony.options(model) if old else options(model)
+    if not any(all(opt[k] == item[k] for k in ("id", "target", "parameter")) for opt in permitted):
         raise ModelError("Invalid whole-dorm opening policy.")
+    if "strategy" in item["parameter"]:
+        return door_controls.prepare(item)
+    if item["parameter"]["name"] == "inner_door_policy":
+        return inner_balcony.prepare(item)
     return dict(members=item["target"]["members"], day=EVENT["outage_date"], old=read_json(CONFIG)["window_schedule"],
                 event=EVENT_SCHEDULE, other=OTHER, value=item["parameter"]["value"])
 
 
 def apply(seed, prepared):
+    if "strategy" in prepared:
+        return edit_seed(seed, "door_controls.rb", prepared)
+    if "schedule" in prepared:
+        return edit_seed(seed, "inner_door.rb", prepared)
     return edit_seed(seed, "dorm_ventilation.rb", prepared)
 
 
 def verify(before, after, prepared, receipt):
+    if "strategy" in prepared:
+        return door_controls.verify(before, after, prepared, receipt)
+    if "schedule" in prepared:
+        return inner_balcony.verify(before, after, prepared, receipt)
     osm = after.suffix.lower() == ".osm"
     kind = ("OS:" if osm else "") + "ZoneVentilation:DesignFlowRate"
     vents = {o["name"]: o for o in read_input(after)["objects"] if o["type"] == kind}
@@ -88,5 +112,7 @@ def verify(before, after, prepared, receipt):
 
 
 def describe(item):
+    if item["parameter"]["name"] == "inner_door_policy":
+        return inner_balcony.describe(item)
     return describe_group(item, f"断电日全楼宿舍按室内外温差 ≥ {item['parameter']['value']}°C 开窗，0.6 ACH 代理。",
                           "可开启窗和宿舍一一对应，走廊独立通风不变。", "检查实际流量、时段和 SET，不推断实测开窗行为。")

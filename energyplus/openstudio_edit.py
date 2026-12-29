@@ -17,11 +17,13 @@ def edit_seed(seed, script, values):
         request.write_text(json.dumps(values), encoding="utf-8")
         command = [str(resolve_openstudio()), "execute_ruby_script", str(Path(__file__).with_name(script)),
                    str(seed), str(output), str(request), str(result)]
+        # A whole-building run can create hundreds of individual surfaces.
+        timeout = 1200 if script == "add_window_overhang.rb" and "windows" in values else 240
         try:
             process = subprocess.run(command, cwd=root, env=command_environment(), capture_output=True,
-                                     text=True, timeout=45, check=False)
+                                     text=True, timeout=timeout, check=False)
         except subprocess.TimeoutExpired as error:
-            raise ModelError("OpenStudio SDK edit exceeded 45 seconds.") from error
+            raise ModelError(f"OpenStudio SDK edit exceeded {timeout} seconds.") from error
         if process.returncode or not result.is_file():
             raise ModelError(f"OpenStudio SDK edit failed. {(process.stderr or process.stdout).strip()[-750:]}")
         receipt = read_json(result)

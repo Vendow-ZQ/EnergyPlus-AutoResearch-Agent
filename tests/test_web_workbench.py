@@ -33,6 +33,19 @@ class WebWorkbenchTest(unittest.TestCase):
                          "outage_date": "2026-08-09", "max_rounds": 4, "metrics": ["SET.degree_hours_c_h"],
                          "primary_metric": "SET.degree_hours_c_h"}
 
+    def test_timestamp_title_stays_plain_and_keeps_custom_labels(self):
+        folder = self.root / ".studies" / "outage-example"
+        folder.mkdir(parents=True)
+        state = dict(study_id=folder.name, title="20261209011437", kind="outage", status="completed", rounds=[])
+        save_json(folder / "state.json", state)
+        save_json(folder / "contract.json", {"baseline": {}, "case": dict(self.settings, model_id="taoyuan_11a_b_l0",
+                  zones=["TZ_F05_B518"], start_hour="00", resilience_index="SET")})
+        self.assertEqual(batches()[0]["title"], state["title"])
+        self.assertEqual(batch_view(folder.name)["state"]["title"], state["title"])
+        self.assertEqual(json.loads((folder / "state.json").read_text()), state)
+        save_json(folder / "state.json", dict(state, title="自定义"))
+        self.assertEqual(batches()[0]["title"], "自定义")
+
     def test_deleted_batch_files_are_removed_permanently(self):
         folder = self.root / ".studies" / "trial"
         folder.mkdir(parents=True)

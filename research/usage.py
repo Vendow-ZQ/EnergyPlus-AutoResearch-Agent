@@ -175,6 +175,15 @@ def batch_usage(path, state):
                         times = row["simulation_observed_ms"]
                         times[stage] = times.get(stage, 0) + ms
 
+    for receipt in path.parent.glob("reflection-usage/*.json"):
+        if receipt.resolve() != receipt:
+            continue
+        call = read_json(receipt)
+        row = group(-2)
+        row["model_requests"].append(call)
+        row["model_retries"] += call["retries"]
+        row["elapsed_us"] += call["duration_ms"] * 1000
+
     def summarize(rows):
         result = aggregate_requests(dict(
             model_requests=[call for row in rows for call in row["model_requests"]],
@@ -185,7 +194,7 @@ def batch_usage(path, state):
 
     rounds = []
     numbers = set(groups) | {r["round"] for r in state["rounds"]}
-    for n in sorted(numbers, key=lambda i: (i < 0, i)):
+    for n in sorted(numbers, key=lambda i: (i < 0, abs(i))):
         rounds.append(dict(round=n, **summarize([groups[n]] if n in groups else [])))
     return dict(study=state["study_id"], title=state.get("title"), description=state.get("description", ""), created_at=state.get("created_at", ""),
                 status=state["status"], rounds=rounds, **summarize(list(groups.values())))

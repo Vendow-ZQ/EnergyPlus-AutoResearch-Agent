@@ -1,0 +1,14 @@
+{
+  "version": "v1",
+  "basis": "断电运行策略对照。逐间用上一步卧室与内阳台空气状态，平局关门。阈值为研究假设，未标定住户行为。",
+  "policies": [
+    {"id":"closed", "name":"全天关闭", "en":"Closed", "control":"closed"},
+    {"id":"night", "name":"夜间开启（20:00–08:00）", "en":"Open 20:00–08:00", "control":"night"},
+    {"id":"open", "name":"全天开启", "en":"Open", "control":"open"},
+    {"id":"cooler", "name":"阳台较凉时开启", "en":"Cooler balcony", "control":"temperature", "delta_c":0},
+    {"id":"cooler-1", "name":"卧室与阳台温差（卧室减阳台）超过 1°C 时开启", "en":"Balcony cooler by over 1°C", "control":"temperature", "delta_c":1},
+    {"id":"cooler-2", "name":"卧室与阳台温差（卧室减阳台）超过 2°C 时开启", "en":"Balcony cooler by over 2°C", "control":"temperature", "delta_c":2},
+    {"id":"enthalpy", "name":"阳台比焓较低时开启", "en":"Lower balcony enthalpy", "control":"enthalpy"},
+    {"id":"cool-dry", "name":"阳台较凉且含湿量较低时开启", "en":"Cooler and drier balcony", "control":"temperature_humidity"}
+  ]
+}

@@ -4,6 +4,8 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
+from agent.research.batch_audit import date_series_digest
+from agent.research.notebook import date_checks, notebook
 from agent.research.evidence import ledger, synthesize
 from agent.research.store import save_json
 from agent.ui.web import workbench_projection, batches
@@ -54,3 +56,35 @@ class ContextTests(TestCase):
         compact = workbench_projection(full)
         self.assertEqual(compact["contract"]["candidates"][0]["target"], {"count":2})
         self.assertEqual(full["contract"]["candidates"][0]["target"]["members"], ["A","B"])
+
+    def test_dates_only_link_exact_settings_once_per_date(self):
+        def trial(date, gain, *, zone="Z", setting="a", interval=10):
+            contract = dict(case=dict(resilience_index="SET", outage_date=date, zones=[zone]))
+            baseline = dict(conditions=dict(outage_date=date, solver="same"),
+                            method=dict(interval_minutes=interval))
+            point = dict(id="test", setting_key=setting, low=gain, high=gain, median_delta=gain)
+            return dict(case=contract["case"], date_series=date_series_digest(contract, baseline),
+                        observations=[dict(batch=date, round=1, id="test")], series=[dict(points=[point])])
+        trials = [trial("08-09", 2), trial("08-09", 2), trial("08-16", -1),
+                  trial("08-23", 3), trial("08-23", 4), trial("08-30", 1, zone="Y"),
+                  trial("08-30", 1, setting="b"), trial("08-30", 1, interval=1)]
+        date_checks(trials)
+        for i, trial in enumerate(trials):
+            dates = trial["series"][0]["points"][0].get("dates", [])
+            self.assertEqual([d["delta"] for d in dates], [2, -1] if i < 3 else [])
+
+    def test_notes_require_audited_sources_and_campaigns_follow_anchors(self):
+        def group(key):
+            return dict(key=key, batches=[dict(id=key, archives=["ok"])])
+        data = dict(groups=[group("a"), group("b")])
+        notes = dict(memories=[], groups=[dict(key="a", batches=["a"], notes="verified"),
+                                         dict(key="b", batches=["b","missing"], notes="stale")])
+        panel = dict(events=[dict(batch="a"),dict(batch="c")])
+        with patch("agent.research.notebook.ledger", return_value=data), \
+             patch("agent.research.notebook.memory_view", return_value=notes), \
+             patch("agent.research.notebook.replications", return_value=dict(campaigns=[panel], excluded=[])):
+            first, second = notebook()["groups"]
+        self.assertEqual(first["notes"], "verified")
+        self.assertEqual(first["campaigns"], [panel])
+        self.assertNotIn("notes", second)
+        self.assertEqual(second["campaigns"], [])

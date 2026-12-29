@@ -6,19 +6,26 @@
   <title data-en="Research Workbench · AutoResearch">研究工作台 · AutoResearch</title>
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/context.css">
+  <link rel="stylesheet" href="/research.css">
   <script type="module" src="/app.js"></script>
 </head>
 <body>
   <main>
     <header class="topbar">
       <div class="brand">
-        <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+        <svg class="brand-mark" viewBox="0 0 384 384" aria-hidden="true">
+          <path fill="#ffbd00" d="M192 12 348 102 192 192 36 102Z"/>
+          <path fill="#3185ff" d="M36 102 192 192V228L72 159V195L192 264V300L72 231V267L192 336V372L36 282Z"/>
+          <path fill="#fa433c" fill-rule="evenodd" d="M192 192 348 102V282L312 303V231L228 279V351L192 372ZM228 207V243L312 195V159Z"/>
+        </svg>
         <div><strong>AutoResearch</strong><small>ENERGYPLUS</small></div>
         <button id="language-toggle" type="button" lang="en" aria-label="Switch to English"><span>CH</span>/<span>EN</span></button>
       </div>
       <nav class="workspace-tools" aria-label="研究工具" data-en-aria-label="Research tools">
-        <button type="button" id="context-open" data-en="Research Context">研究积累</button>
-        <button id="usage-link" type="button" lang="en">Time &amp; Tokens</button>
+        <a href="#research" data-en="Research">三层研究</a>
+        <a href="#single" data-en="Single trials">单项实验</a>
+        <button type="button" id="context-open" data-en="Experiment Memory">实验记忆</button>
+        <button id="usage-link" type="button" data-en="Time &amp; Tokens">资源消耗</button>
       </nav>
       <div class="batch-controls">
         <button id="manage-batches" data-en="Manage Batches">管理批次</button>
@@ -37,7 +44,11 @@
           <div class="title-row"><h1 id="title"></h1><span id="batch-status" class="pill"></span></div>
           <p id="batch-description" class="batch-description" lang="en" hidden></p>
         </div>
-        <div class="batch-controls">
+        <div id="session-controls" hidden>
+          <select id="session-list" aria-label="研究会话" data-en-aria-label="Research session"></select>
+          <button id="new-session" class="primary" data-en="New study plan">新建研究方案</button>
+        </div>
+        <div class="batch-controls" id="single-controls">
           <button id="change-planner" disabled data-en="Change Model">更换模型</button>
           <button id="experiment-action" class="primary" disabled data-en="Start Experiment">开始实验</button>
           <button id="prepare" hidden data-en="Prepare Baseline">准备基准</button>
@@ -46,7 +57,40 @@
       <p id="batch-error" class="form-error" role="alert" hidden></p>
       <p id="action-error" class="form-error" role="alert" hidden></p>
       <dl id="configuration" class="configuration"></dl>
-      <div class="experiment-workspace">
+      <section id="research-page" aria-label="三层研究" data-en-aria-label="Research sessions" hidden>
+        <p id="research-error" role="alert" class="form-error" hidden></p>
+        <div id="research-plan" class="research-layout" hidden>
+          <form id="research-form" class="research-panel">
+            <section>
+              <h2><b>L3</b><span data-en="Research hypothesis">研究假设</span></h2>
+              <p data-en="Fixed plan · Record your prediction before running the comparison.">固定规划 · 在运行对照前写下你的预测。</p>
+              <textarea required id="research-hypothesis" maxlength="500" rows="3" aria-label="研究假设" data-en-aria-label="Research hypothesis" placeholder="例如，换窗后，屋面保温对 SET 评分的提升会减小。" data-en-placeholder="E.g. After changing the glazing, the benefit of roof insulation on the SET score decreases."></textarea>
+            </section>
+            <section>
+              <h2><b>L2</b><span data-en="Experimental design">实验设计</span></h2>
+              <p data-en="Select one frozen option per factor for the whole building.">从整栋改造清单中各选一项，评价范围沿用批次热区。</p>
+              <label><span data-en="Window glazing">外窗玻璃</span><select id="design-glass" required></select></label>
+              <label><span data-en="Roof insulation">屋面保温</span><select id="design-roof" required></select></label>
+              <div class="design-settings">
+                <label><span data-en="Timestep">仿真步长</span><select id="design-minutes"><option value="10" data-en="10 min · Screen">10 分钟 · 初筛</option><option value="1" data-en="1 min · Verify">1 分钟 · 复核</option></select></label>
+                <label><span data-en="Max workers">并发上限</span><select id="design-workers"><option>1</option><option>2</option><option>3</option><option>4</option></select></label>
+              </div>
+            </section>
+          </form>
+          <div class="research-panel">
+            <section>
+              <h2><b>L1</b><span data-en="Execution preview">执行预览</span></h2>
+              <p data-en="One round · Four slots including the control. No results yet.">1 轮 · 共 4 个名额，包含原状对照。当前尚未求解。</p>
+              <div id="design-preview"></div>
+              <p id="design-gate" role="status"></p>
+              <button id="research-start" type="submit" form="research-form" class="primary" data-en="Run four designs">启动四组仿真</button>
+              <p data-en="EnergyPlus runs locally after input checks. Failed and cancelled rows still use slots. Single-trial rounds are unaffected.">通过输入核验后在本机运行 EnergyPlus。失败和取消仍占名额，单项实验轮数不变。</p>
+            </section>
+          </div>
+        </div>
+        <div id="research-log" hidden></div>
+      </section>
+      <div class="experiment-workspace" id="single-page">
         <section class="panel activity-panel" aria-labelledby="activity-title">
           <div class="panel-header activity-header">
             <div><h2 id="activity-title"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5"/></svg><span data-en="Live Activity">实验实况</span></h2><p id="activity-stage"></p></div>
@@ -90,22 +134,6 @@
               <div id="annual-metrics"></div>
             </section>
             <div id="round-details"></div>
-            <section class="report-section" id="research-evidence" hidden>
-              <h3 data-en="Research evidence">研究证据</h3>
-              <details id="matrix-panel" hidden>
-                <summary data-en="Glazing and insulation search">玻璃与屋面组合搜索</summary>
-                <p data-en="Choose at least one value per measure. Reuse audited simulations and recompute from SQL.">两类各选至少一个值。按本批指数筛选，已核验的仿真从 SQL 复算。</p>
-                <div id="matrix-options"></div>
-                <p id="matrix-count"></p>
-                <button id="matrix-submit" data-en="Screen and confirm">筛选并复核</button>
-                <button id="matrix-stop" hidden data-en="Stop search">停止组合任务</button>
-                <button id="matrix-resume" hidden data-en="Resume search">恢复组合任务</button>
-                <p id="matrix-status" aria-live="polite"></p>
-              </details>
-              <button id="read-confirmation" data-en="Verify matrix results">核验组合实验</button>
-              <button id="archive-episodes" data-en="Archive memory">归档跨批记忆</button>
-              <div id="evidence-note" aria-live="polite"></div>
-            </section>
           </div>
         </section>
       </div>
@@ -113,21 +141,16 @@
   </main>
 
   <dialog class="workspace-dialog" id="usage-dialog" aria-labelledby="usage-title">
-    <header class="dialog-header"><h2 id="usage-title">Time &amp; Tokens</h2>
+    <header class="dialog-header"><h2 id="usage-title" data-en="Time &amp; Tokens">资源消耗</h2>
       <button type="button" id="usage-refresh" data-en="Refresh">刷新</button><form method="dialog"><button data-en="← Back">← 返回</button></form>
     </header>
-    <div id="usage-body" lang="en" aria-live="polite"></div>
+    <div id="usage-body" aria-live="polite"></div>
   </dialog>
   <dialog class="workspace-dialog" id="context-dialog" aria-labelledby="context-title">
     <header class="dialog-header">
-      <div><h2 id="context-title" data-en="Research Context">研究积累</h2>
-      <p data-en="Whole-building retrofits · audited outage simulations">全楼改造 · 经核验的断电仿真</p></div>
+      <div><h2 id="context-title" data-en="Experiment Memory">实验记忆</h2></div>
       <form method="dialog"><button data-en="← Back">← 返回</button></form>
     </header>
-    <nav class="context-tabs">
-      <button id="matched" data-en="Matched trials" aria-pressed="true">同条件实验</button>
-      <button id="replications" data-en="Cross-date checks" aria-pressed="false">跨日期验证</button>
-    </nav>
     <div id="context-body" aria-live="polite"></div>
   </dialog>
   <dialog class="workspace-dialog" id="manage-dialog" aria-labelledby="manage-title">
@@ -155,64 +178,73 @@
   </dialog>
   <dialog class="workspace-dialog" id="create-dialog" aria-labelledby="create-title">
     <form id="create-form">
-      <header class="dialog-header"><div><h2 id="create-title" data-en="New Research Batch">新建实验批次</h2><p data-en="Configure the baseline and evaluation scope.">设置基准条件与评价范围。</p></div><button type="button" id="close-create" data-en="← Back">← 返回</button></header>
+      <header class="dialog-header"><div><h2 id="create-title" data-en="New Research Batch">新建实验批次</h2><p data-en="Research requires an outage-only SET baseline with full feedback. The model and round limit apply to single trials.">三层研究需纯断电 SET 基准和完整反馈。选案模型和轮数仅用于单项实验。</p></div><button type="button" id="close-create" data-en="← Back">← 返回</button></header>
       <div class="form-body">
-        <label><span data-en="Description (optional, in English)">用途说明（可选，英文）</span>
-          <input name="description" maxlength="160" pattern="[^\p{Script=Han}]*" placeholder="e.g. Cross-batch transfer validation" autocomplete="off">
-        </label>
-        <div class="fields"><label><span data-en="Baseline model">基准模型</span><select name="baseline" required></select></label><label><span data-en="Outage weather">断电实验天气</span><select name="weather_id" required></select></label></div>
-        <fieldset>
-          <legend data-en="Evaluation zones">评价热区</legend>
-          <label><span data-en="Search zones">搜索热区</span><input type="search" id="zone-filter" placeholder="输入热区名称" data-en-placeholder="Enter a zone name"></label>
-          <div id="zone-options" class="zone-options" role="group" aria-label="评价热区多选" data-en-aria-label="Select evaluation zones"></div>
-          <p id="zone-count" class="form-hint" aria-live="polite"></p>
-        </fieldset>
-        <div class="fields">
+        <div class="fields batch-fields">
+          <label><span data-en="Description (optional, in English)">用途说明（可选，英文）</span>
+            <input name="description" maxlength="160" pattern="[^\p{Script=Han}]*" placeholder="e.g. Cross-batch transfer validation" autocomplete="off">
+          </label>
+          <label><span data-en="Single-trial planner">单项选案模型</span><select name="planner"><option value="reference" data-en="Reference strategy · Local rules">参考策略 · 本地规则</option></select></label>
+          <label><span data-en="Baseline model">基准模型</span><select name="baseline" required></select></label>
+          <label><span data-en="Outage weather">断电实验天气</span><select name="weather_id" required></select></label>
           <label><span data-en="Scenario">实验情景</span><select name="outage_hours"><option value="24" data-en="24 h outage">断电 24 小时</option><option value="48" data-en="48 h outage">断电 48 小时</option><option value="72" data-en="72 h outage">断电 72 小时</option><option value="168" data-en="7-day outage">断电 7 天</option></select></label>
           <label><span data-en="Outage date">断电日期</span><input name="outage_date" type="date" required></label>
           <label><span data-en="Outage start time">断电开始时间</span><select name="start_hour"><option value="00">00:00</option><option value="12">12:00</option></select></label>
-          <label><span data-en="Maximum rounds">最大实验轮数</span><input name="max_rounds" type="number" min="1" required value="2"></label>
+          <label><span data-en="Single-trial rounds">单项最大轮数</span><input name="max_rounds" type="number" min="1" required value="10"></label>
         </div>
-        <fieldset>
-          <legend data-en="Thermal resilience metrics">热韧性指标</legend>
-          <p data-en="Standard Effective Temperature (SET)">标准有效温度（SET）</p>
-          <div id="metric-options" class="metric-options" role="group" aria-label="选择报告指标" data-en-aria-label="Select report metrics"></div>
-        </fieldset>
-        <fieldset>
-          <legend data-en="Annual metrics under normal power">全年常态运行指标</legend>
-          <div id="annual-groups" class="metric-options" role="group" aria-label="全年指标多选" data-en-aria-label="Select annual metrics"></div>
-          <div id="annual-settings" class="annual-settings" hidden>
-            <label><span data-en="Annual weather">全年天气</span><select name="annual_weather"></select></label>
-            <div id="annual-occupied" class="annual-settings" hidden>
-              <div class="fields"><label><span data-en="Occupied overheating threshold (°C)">占用过热气温阈值 (°C)</span><input name="threshold_c" type="number" min="0" max="60" step="0.1" placeholder="输入本研究采用的阈值" data-en-placeholder="Enter the threshold for this study"></label><label><span data-en="Threshold reference">阈值依据</span><input name="threshold_basis" maxlength="160" placeholder="例如研究协议或标准条款" data-en-placeholder="e.g. study protocol or standard"></label></div>
-              <div><p class="form-hint" data-en="Bedroom results are reported separately for 22:00–07:00. Select the bedrooms from your evaluation zones.">卧室夜间单列 22:00–07:00。请从所选热区中勾选卧室。</p><div id="bedroom-options" class="metric-options" role="group" aria-label="卧室热区" data-en-aria-label="Bedroom zones"></div></div>
+        <fieldset class="zone-picker">
+          <legend data-en="Evaluation zones">评价热区</legend>
+          <div class="zone-tools">
+            <input aria-label="搜索热区" data-en-aria-label="Search zones" type="search" id="zone-filter" placeholder="输入热区名称" data-en-placeholder="Enter a zone name">
+            <div class="zone-actions">
+              <button type="button" id="zones-all" disabled data-en="Select all">全选</button>
+              <button type="button" id="zones-dorm" disabled data-en="All dorm rooms">全部宿舍热区</button>
+              <button type="button" id="zones-none" disabled data-en="Clear">清空</button>
             </div>
-            <details id="annual-cooling" hidden>
-              <summary data-en="Cooling outputs and coverage">供冷输出与覆盖范围</summary>
-              <p class="form-hint" data-en="Cooling energy and peak load require complete sensible and latent outputs. Metrics are unavailable without verified outputs.">累计供冷和峰值使用完整的显热、潜热输出。未填写经过核验的输出时，相关指标会标为不可用。</p>
-              <label><span data-en="Cooling output keys and weights">供冷输出键与代表权重</span><textarea name="cooling_sources" rows="2" placeholder="每行一个 EnergyPlus 输出键及权重，使用 | 分隔" data-en-placeholder="One EnergyPlus output key and weight per line, separated by |"></textarea></label>
-              <label><span data-en="Cooling coverage and scaling basis">供冷覆盖范围与放大依据</span><input name="cooling_scope" maxlength="160"></label>
-              <div class="fields"><label><span data-en="Conditioned area (m², optional)">空调面积 (m²，可选)</span><input name="conditioned_area_m2" type="number" min="0.01" step="any" placeholder="默认读取模型的空调面积" data-en-placeholder="Uses the model’s conditioned area by default"></label><label><span data-en="Floor area reference">面积依据</span><input name="conditioned_area_basis" maxlength="160"></label></div>
-            </details>
-            <details id="annual-hvac" hidden>
-              <summary data-en="HVAC metering scope">空调用电计量范围</summary>
-              <p class="form-hint" data-en="Defaults to the EnergyPlus Electricity:HVAC meter. You can specify verified submeters and the equipment they cover.">默认采用 EnergyPlus 的 Electricity:HVAC 表。可填写经核验的空调分表和其计入设备。</p>
-              <label><span data-en="HVAC submeter names">空调分表名称</span><textarea name="hvac_meters" rows="2" placeholder="每行一个互不重复计量的分表" data-en-placeholder="One non-overlapping submeter per line"></textarea></label>
-              <label><span data-en="Equipment and coverage">计入设备与范围</span><input name="hvac_scope" maxlength="160"></label>
-            </details>
+            <p id="zone-count" class="form-hint" aria-live="polite"></p>
           </div>
+          <div id="zone-options" class="zone-options" role="group" aria-label="评价热区多选" data-en-aria-label="Select evaluation zones"></div>
         </fieldset>
-        <label><span data-en="Experiment model">实验模型</span><select name="planner"><option value="reference" data-en="Reference strategy · Local rules">参考策略 · 本地规则</option></select></label>
+        <div class="metric-groups">
+          <fieldset>
+            <legend data-en="Thermal resilience metrics · SET">热韧性指标 · SET</legend>
+            <div id="metric-options" class="metric-options" role="group" aria-label="选择报告指标" data-en-aria-label="Select report metrics"></div>
+          </fieldset>
+          <fieldset>
+            <legend data-en="Annual metrics under normal power">全年常态运行指标</legend>
+            <div id="annual-groups" class="metric-options" role="group" aria-label="全年指标多选" data-en-aria-label="Select annual metrics"></div>
+          </fieldset>
+        </div>
+        <fieldset id="annual-settings" class="annual-settings" hidden>
+          <legend data-en="Annual simulation settings">全年模拟设置</legend>
+          <label><span data-en="Annual weather">全年天气</span><select name="annual_weather"></select></label>
+          <div id="annual-occupied" class="annual-settings" hidden>
+            <div class="fields"><label><span data-en="Occupied overheating threshold (°C)">占用过热气温阈值 (°C)</span><input name="threshold_c" type="number" min="0" max="60" step="0.1" placeholder="输入本研究采用的阈值" data-en-placeholder="Enter the threshold for this study"></label><label><span data-en="Threshold reference">阈值依据</span><input name="threshold_basis" maxlength="160" placeholder="例如研究协议或标准条款" data-en-placeholder="e.g. study protocol or standard"></label></div>
+            <div><p class="form-hint" data-en="Bedroom results are reported separately for 22:00–07:00. Select the bedrooms from your evaluation zones.">卧室夜间单列 22:00–07:00。请从所选热区中勾选卧室。</p><div id="bedroom-options" class="metric-options" role="group" aria-label="卧室热区" data-en-aria-label="Bedroom zones"></div></div>
+          </div>
+          <details id="annual-cooling" hidden>
+            <summary data-en="Cooling outputs and coverage">供冷输出与覆盖范围</summary>
+            <p class="form-hint" data-en="Cooling energy and peak load require complete sensible and latent outputs. Metrics are unavailable without verified outputs.">累计供冷和峰值使用完整的显热、潜热输出。未填写经过核验的输出时，相关指标会标为不可用。</p>
+            <label><span data-en="Cooling output keys and weights">供冷输出键与代表权重</span><textarea name="cooling_sources" rows="2" placeholder="每行一个 EnergyPlus 输出键及权重，使用 | 分隔" data-en-placeholder="One EnergyPlus output key and weight per line, separated by |"></textarea></label>
+            <label><span data-en="Cooling coverage and scaling basis">供冷覆盖范围与放大依据</span><input name="cooling_scope" maxlength="160"></label>
+            <div class="fields"><label><span data-en="Conditioned area (m², optional)">空调面积 (m²，可选)</span><input name="conditioned_area_m2" type="number" min="0.01" step="any" placeholder="默认读取模型的空调面积" data-en-placeholder="Uses the model’s conditioned area by default"></label><label><span data-en="Floor area reference">面积依据</span><input name="conditioned_area_basis" maxlength="160"></label></div>
+          </details>
+          <details id="annual-hvac" hidden>
+            <summary data-en="HVAC metering scope">空调用电计量范围</summary>
+            <p class="form-hint" data-en="Defaults to the EnergyPlus Electricity:HVAC meter. You can specify verified submeters and the equipment they cover.">默认采用 EnergyPlus 的 Electricity:HVAC 表。可填写经核验的空调分表和其计入设备。</p>
+            <label><span data-en="HVAC submeter names">空调分表名称</span><textarea name="hvac_meters" rows="2" placeholder="每行一个互不重复计量的分表" data-en-placeholder="One non-overlapping submeter per line"></textarea></label>
+            <label><span data-en="Equipment and coverage">计入设备与范围</span><input name="hvac_scope" maxlength="160"></label>
+          </details>
+        </fieldset>
         <details class="advanced-settings">
           <summary data-en="Advanced settings" >高级设置</summary>
-          <div class="fields">
-          <label><span data-en="Feedback">选案反馈</span><select name="feedback"><option value="full" data-en="Full">完整反馈</option><option value="masked" data-en="Hide prior outcomes">屏蔽前轮结果</option></select></label>
-          <label><span data-en="Search goal">搜索目标</span><select name="search_goal"><option value="improve" data-en="Improve SET score">优化 SET</option><option value="characterize" data-en="Map parameter response">测量参数响应</option></select></label>
-          <label><span data-en="Planner failure">选案失败</span><select name="planner_failure"><option value="pause" data-en="Pause">暂停待恢复</option><option value="reference" data-en="Reference fallback">参考策略接管</option></select></label>
-          <label><span data-en="Memory hashes, optional">迁移记忆哈希 · 可选</span><input name="memory_keys" placeholder="默认隔离，多个用空格分隔" data-en-placeholder="Isolated by default"></label>
-          <details><summary data-en="Baseline options">基准候选 ID</summary><div id="manual-options"></div></details>
-          <label><span data-en="Pre-registered candidate IDs">人工顺序 · 可选</span><input name="manual_order" placeholder="参考模式，每轮一个 ID，用空格分隔" data-en-placeholder="Reference mode, space-separated IDs"></label>
+          <div class="fields batch-fields">
+            <label><span data-en="Feedback">选案反馈</span><select name="feedback"><option value="full" data-en="Full">完整反馈</option><option value="masked" data-en="Hide prior outcomes">屏蔽前轮结果</option></select></label>
+            <label><span data-en="Search goal">搜索目标</span><select name="search_goal"><option value="improve" data-en="Improve SET score">优化 SET</option><option value="characterize" data-en="Map parameter response">测量参数响应</option></select></label>
+            <label><span data-en="Planner failure">选案失败</span><select name="planner_failure"><option value="pause" data-en="Pause">暂停待恢复</option><option value="reference" data-en="Reference fallback">参考策略接管</option></select></label>
           </div>
+          <label class="manual-order"><span data-en="Pre-registered candidate IDs">人工顺序 · 可选</span><input name="manual_order" placeholder="参考模式，每轮一个 ID，用空格分隔" data-en-placeholder="Reference mode, space-separated IDs"></label>
+          <details class="candidate-list"><summary data-en="Baseline options">基准候选 ID</summary><div id="manual-options"></div></details>
         </details>
         <p id="form-error" class="form-error" role="alert" hidden></p>
       </div>

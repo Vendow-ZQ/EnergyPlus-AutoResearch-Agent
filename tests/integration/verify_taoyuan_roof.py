@@ -4,6 +4,7 @@ import argparse
 import json
 
 from agent.energyplus.catalog import get_model
+from agent.energyplus.experiment_models import build_experiment_model
 from agent.energyplus.inspection import input_path
 from agent.energyplus.retrofit_plans import find_saved_plan
 from agent.energyplus.roof_insulation import approved_roofs, verify_roof_insulation
@@ -54,8 +55,9 @@ def main():
                            "rationale": "减少屋面导热", "verification": "同一断电工况比较 SET",
                            "evidence": [{"view": "source", "object_id": roof["object_id"],
                                          "observation": "目标屋面与 B518 热区直接相连"}]}]})
-    built = call("build_experiment_model", **identity, candidate_id=args.candidate_id, measure_numbers=[1],
-                 roof_insulation={"surface_id": roof["object_id"], "thickness_m": thickness})
+    # Historical single-surface fixture, intentionally unavailable to chat planners.
+    built = build_experiment_model({**identity, "candidate_id": args.candidate_id, "measure_numbers": [1],
+                                    "roof_insulation": {"surface_id": roof["object_id"], "thickness_m": thickness}})
     baseline, _ = reuse_baseline(model, tree_digest(model.folder), baseline_conditions(model, CASE), {})
     if baseline is None:
         baseline = submit(**MODEL, run_id=f"{args.candidate_id}-baseline")

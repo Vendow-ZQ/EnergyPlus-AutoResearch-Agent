@@ -94,6 +94,12 @@ def describe(item):
 
 
 def diagnostics(item):
+    if item["parameter"]["name"] == "inner_door_policy":
+        if "strategy" in item["parameter"]:
+            from .door_controls import diagnostics as door_diagnostics
+            return door_diagnostics(item["target"]["members"])
+        from .inner_balcony import MIXING
+        return [(r["zone"], MIXING) for r in item["target"]["members"]]
     if grouped(item):
         return [(r["zone"], v) for r in item["target"]["members"] for v in (ACH, FLOW)]
     target = item["target"]

@@ -263,6 +263,153 @@ class ResearchPipeline(TestCase):
         with self.assertRaises(ModelError):
             memory.snapshot(self.contract, [key])
 
+    def test_completed_memory_is_verified_and_used_only_when_enabled_and_matched(self):
+        from agent.research.outage_study import drive_batch
+        from agent.workspace import fingerprint
+
+        folder = self.root / ".studies/pilot"
+        folder.mkdir(parents=True)
+        save_json(folder / "contract.json", self.contract)
+        row = dict(round=1, option_id=self.a["id"], phase="completed", score_delta=2.5)
+        save_json(folder / "state.json", dict(status="completed", rounds=[{**row, "score": {"delta": 2.5}}]))
+        report = dict(issues=[], status="completed", completed=1, context_sha256="solver",
+                      contract_sha256=fingerprint(folder / "contract.json"), rounds=[row],
+                      tool_errors=[], model_retries=0, pauses=0)
+        refresh = self.enterContext(patch("agent.research.reflection.refresh", return_value=None))
+        with patch("agent.research.outage_study.OutageDriver"), patch.object(memory, "audit_batch", return_value=report) as audit:
+            drive_batch("pilot", prepare_only=True)
+            audit.assert_not_called()
+            drive_batch("pilot")
+            audit.assert_called_once_with("pilot")
+            drive_batch("pilot")
+            audit.assert_called_once()
+            refresh.assert_called_once_with("pilot")
+        selected = memory.automatic_snapshot(self.contract, "solver", "new")
+        self.assertEqual(selected["source_batches"], ["pilot"])
+        self.assertEqual(selected["semantic"][0]["median_delta"], 2.5)
+        self.assertEqual(selected["procedural"]["exclude"], [])
+        self.assertIsNone(memory.automatic_snapshot(self.contract, "other solver", "new"))
+        self.assertIsNone(memory.automatic_snapshot(self.contract, "solver", "pilot"))
+        masked = {**self.contract, "case": {**self.case, "feedback": "masked"}}
+        self.assertIsNone(memory.automatic_snapshot(masked, "solver", "new"))
+        driver = self.driver()
+        driver.state["memory_snapshot"] = selected
+        driver.ask = Mock(return_value=json.dumps(dict(candidate_id=self.a["id"], hypothesis="h", reason="r")))
+        with patch("agent.research.outage_study.load_simulation_result"):
+            driver.choose_option()
+        self.assertEqual(driver.ask.call_args.args[-1]["prior_experiments"]["source_batches"], ["pilot"])
+        self.assertEqual(driver.ask.call_args.args[-1]["prior_experiments"]["learning"], selected["learning"])
+        self.assertEqual(selected["learning"]["pending_tests"][0]["id"], self.b["id"])
+        memory.set_enabled("pilot", False)
+        self.assertFalse(memory.memory_records()[0]["enabled"])
+        self.assertIsNone(memory.automatic_snapshot(self.contract, "solver", "new"))
+        memory.set_enabled("pilot", True)
+        self.assertEqual(memory.automatic_snapshot(self.contract, "solver", "new"), selected)
+
+    def publish(self, sid, option, delta):
+        from agent.workspace import fingerprint
+        folder = self.root / ".studies" / sid
+        folder.mkdir(parents=True)
+        save_json(folder / "contract.json", self.contract)
+        row = dict(round=1, option_id=option["id"], phase="completed", score_delta=delta,
+                   measure_type=option["type"], parameter=option["parameter"], hypothesis="h",
+                   evaluation="e", metrics=[], score=dict(delta=delta, baseline=50, candidate=50+delta))
+        save_json(folder / "state.json", dict(study_id=sid, status="completed", rounds=[row]))
+        report = dict(issues=[], status="completed", completed=1, context_sha256="solver",
+                      contract_sha256=fingerprint(folder / "contract.json"), rounds=[row],
+                      tool_errors=[], model_retries=0, pauses=0)
+        with patch.object(memory, "audit_batch", return_value=report):
+            memory.archive(sid)
+        return report
+
+    def test_model_reflection_rewrites_resolves_and_feeds_next_decision(self):
+        from agent.research import reflection, usage
+        a, b = self.a["id"], self.b["id"]
+        claim = dict(text="Test an adjacent value.", refs=[a])
+        first = dict(conclusions=[dict(text="Lower SHGC helped.", refs=[a])], experience=[claim],
+                     tested=[dict(option=a, text="Gain observed.")],
+                     pending=[dict(option=b, against=a, **claim)])
+        second = dict(conclusions=[dict(text="The earlier setting remained better.", refs=[a,b])],
+                      experience=[dict(text="Avoid extrapolation.", refs=[b])],
+                      tested=[dict(option=a, text="Best tested setting.")], pending=[])
+        configured = SimpleNamespace(profile="default", model="test")
+        self.enterContext(patch.object(reflection, "list_chat_models", return_value=[configured]))
+        client = self.enterContext(patch.object(reflection, "open_model")).return_value.__enter__.return_value
+        client.stream.side_effect = [SimpleNamespace(text=json.dumps(n), usage=dict(input=90, output=20))
+                                     for n in (first, second)]
+        self.publish("first", self.a, 2)
+        original = reflection.refresh("first")
+        self.assertEqual(original["status"], "ready")
+        self.assertEqual(reflection.refresh("first"), original)
+        self.assertEqual(client.stream.call_count, 1)
+        self.publish("second", self.b, 1)
+        updated = reflection.refresh("second")
+        self.assertEqual(updated["previous"], original["version"])
+        prompt = json.loads(client.stream.call_args.args[0][1]["content"])
+        self.assertEqual(prompt["previous"], first)
+        self.assertEqual(prompt["new_settings"], [b])
+        recalled = memory.automatic_snapshot(self.contract, "solver", "new")
+        notes = recalled["reflection"]
+        self.assertEqual(notes["pending"], [])
+        resolved = next(item for item in notes["tested"] if item["option"] == b)
+        self.assertFalse(resolved["supported"])
+        self.assertEqual(resolved["delta"], -1)
+        self.assertTrue(resolved["prior_question"])
+        self.assertEqual(memory.memory_view()["groups"][0]["notes"], notes)
+        driver = self.driver()
+        driver.state["memory_snapshot"] = recalled
+        driver.ask = Mock(return_value=json.dumps(dict(candidate_id=a, hypothesis="h", reason="r")))
+        with patch("agent.research.outage_study.load_simulation_result"):
+            driver.choose_option()
+        payload = driver.ask.call_args.args[-1]["prior_experiments"]
+        self.assertEqual(payload["reflection"]["experience"], second["experience"])
+        costs = usage.batch_snapshot()["studies"]
+        self.assertEqual([item["total"] for item in costs], [110, 110])
+        self.assertEqual(costs[0]["rounds"][-1]["round"], -2)
+        memory.set_enabled("second", False)
+        self.assertEqual(memory.automatic_snapshot(self.contract, "solver", "next")["reflection_version"],
+                         original["version"])
+        memory.set_enabled("second", True)
+        memory.set_enabled("first", False)
+        self.assertNotIn("reflection", memory.automatic_snapshot(self.contract, "solver", "next"))
+        self.assertEqual(recalled["reflection_version"], updated["version"])
+
+    def test_reflection_invalid_evidence_never_reaches_model_planning(self):
+        from agent.research import reflection
+        self.publish("pilot", self.a, 2)
+        client = self.enterContext(patch.object(reflection, "open_model")).return_value.__enter__.return_value
+        self.enterContext(patch.object(reflection, "writer", return_value=SimpleNamespace(profile="p", model="m")))
+        claim = dict(text="Unsupported.", refs=[self.b["id"]])
+        invalid = dict(conclusions=[claim], experience=[claim], tested=[dict(option=self.a["id"], text="ok")],
+                       pending=[dict(option=self.b["id"], against="baseline", **claim)])
+        client.stream.return_value = SimpleNamespace(text=json.dumps(invalid), usage=None)
+        with self.assertLogs(reflection.__name__, "WARNING"):
+            report = reflection.refresh("pilot")
+        self.assertEqual(report["status"], "failed")
+        self.assertEqual(client.stream.call_count, 2)
+        self.assertNotIn("reflection", memory.automatic_snapshot(self.contract, "solver", "new"))
+        self.assertEqual(memory.memory_view()["groups"][0]["status"], "failed")
+
+    def test_enabled_memory_sources_merge_and_disabled_sources_leave_both_views(self):
+        from agent.research import evidence
+        reports = {sid: self.publish(sid, option, delta)
+                   for sid, option, delta in [("first", self.a, 1), ("second", self.b, 2), ("repeat", self.a, 1)]}
+        group, = memory.memory_view()["groups"]
+        self.assertEqual(len(group["verified"]), 2)
+        self.assertEqual(group["status"], "pending")
+        with patch.object(evidence, "audit_batch", side_effect=reports.__getitem__):
+            self.assertEqual(evidence.ledger()["groups"][0]["tested"], 2)
+            memory.set_enabled("second", False)
+            matched, = evidence.ledger()["groups"]
+            self.assertEqual(matched["tested"], 1)
+            self.assertEqual({r["batch"] for r in matched["observations"]}, {"first", "repeat"})
+            selected = memory.automatic_snapshot(self.contract, "solver", "next")
+            self.assertEqual(set(selected["source_batches"]), {"first", "repeat"})
+            self.assertEqual(selected["semantic"], memory.memory_view()["groups"][0]["verified"])
+            self.assertEqual(selected["learning"]["pending_tests"][0]["id"], self.b["id"])
+            memory.set_enabled("second", True)
+            self.assertEqual(evidence.ledger()["groups"][0]["tested"], 2)
+
     def test_card_has_units_no_mutable_handles(self):
         card = model_card(self.contract["candidates"], ["z"])
         self.assertNotIn("private", json.dumps(card))

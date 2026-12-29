@@ -30,7 +30,7 @@ def checked_field(path: Path, check: dict) -> dict:
 
 def translate_for_verification(folder: Path, source: Path, record: dict, cancel_file: Path | None) -> Path:
     copy_model_tree(source, folder / "inputs")
-    result = finish_run(folder, record, {"action": "translate"}, 90,
+    result = finish_run(folder, record, {"action": "translate"}, 360,
                         **({"cancel_file": cancel_file} if cancel_file is not None else {}))
     if result["status"] != "translated":
         log = folder / "launcher.log"

@@ -1,7 +1,7 @@
 """Change only the solar absorptance of a registered roof's outer material."""
 
 from .building_scope import building_options, describe_group, grouped, require_coverage
-from .catalog import ModelError, read_json
+from .catalog import retrofit_profile, ModelError, read_json
 from .envelope import TAOYUAN_ENVELOPE_CONFIG, edit_opaque, edit_opaque_group, field, opaque_change, opaque_targets
 from .measure_options import candidate
 from .roof_insulation import building_roofs, verify_group
@@ -13,12 +13,14 @@ VARIABLE = "Surface Outside Face Temperature"
 def reflective_targets(model, zones, *, single):
     approval = read_json(TAOYUAN_ENVELOPE_CONFIG)
     roof = approval["reflective_roof"]
+    baseline_absorptance = roof.get("baseline_absorptance_by_revision", {}).get(
+        retrofit_profile(model), roof["baseline_absorptance"])
     for target, stack, _ in opaque_targets(model, zones, approval, "RoofCeiling", roof["construction"]):
         if (single and target["name"] != roof["surface"]) or not stack:
             continue
         outer = stack[0]
         before = field(outer, "solarabsorptance").get("value")
-        if outer["name"] != roof["material"] or outer["type"] != "OS:Material" or before != roof["baseline_absorptance"]:
+        if outer["name"] != roof["material"] or outer["type"] != "OS:Material" or before != baseline_absorptance:
             continue
         target.update(material=outer["name"], material_id=outer["id"], layer_index=0,
                       parameter_source=approval["source"], basis=roof["basis"])

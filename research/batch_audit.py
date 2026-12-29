@@ -94,12 +94,47 @@ def context_digest(contract, baseline):
     return sha256(json.dumps(task, sort_keys=True).encode()).hexdigest()
 
 
+def date_series_digest(contract, baseline):
+    """Match outage trials across dates without equating their individual solver outputs."""
+    case = contract["case"]
+    if case.get("resilience_index") != "SET":
+        return None
+    task = {k: contract.get(k) for k in ("baseline_sha256", "measure_scope", "score_method", "measure_schema")}
+    task["case"] = {k: case.get(k) for k in ("model_id", "revision", "weather_id", "outage_hours", "start_hour")}
+    task["zones"] = sorted(case["zones"])
+    task["conditions"] = {k:v for k,v in baseline["conditions"].items() if k != "outage_date"}
+    task["method"] = baseline["method"]
+    return sha256(json.dumps(task, sort_keys=True).encode()).hexdigest()
+
+
 def verify_round(row, option, baseline, baseline_path, contract, prior):
     """Check persisted coverage receipts and evaluation against hashed IDF/SQL and metric records."""
     if row["candidate"] != option or row["parameter"] != option["parameter"] or row["measure_type"] != option["type"]:
         raise ModelError("Round differs from the frozen option.")
     for view in ("osm", "actual_idf"):
         receipt = row["submitted_input"][view]
+        if shade := option["parameter"].get("shade"):
+            if receipt.get("shade") != shade or len(receipt.get("shades", [])) != shade["surfaces"]:
+                raise ModelError(f"Shading assembly mismatch in {view}.")
+        if strategy := option["parameter"].get("strategy"):
+            if (receipt.get("policy") != strategy["id"] or receipt.get("exterior_open_fraction") != .5
+                    or view == "actual_idf" and receipt.get("grid_signal") != "Baseline Grid Available"):
+                raise ModelError(f"Door control mismatch in {view}.")
+        if board := option["parameter"].get("board"):
+            from ..energyplus.insulation import properties
+            surfaces = receipt.get("surfaces", [])
+            if (receipt.get("board") != board or len(surfaces) != option["target"]["count"]
+                    or {s["target"] for s in surfaces} != {m["name"] for m in option["target"]["members"]}
+                    or any(s.get("board_id") != option["id"] or s.get("verified_properties") != properties(board)
+                           for s in surfaces)):
+                raise ModelError(f"Insulation board mismatch in {view}.")
+        if glass := option["parameter"].get("product"):
+            expected = {k:glass[k] for k in ("u_factor", "shgc", "visible_transmittance")}
+            windows = receipt.get("windows", [])
+            if (len(windows) != option["target"]["count"]
+                    or {w["window"] for w in windows} != {m["name"] for m in option["target"]["members"]}
+                    or any(w["after"] != expected for w in windows)):
+                raise ModelError(f"Glazing product mismatch in {view}.")
         if (receipt["target_count"] != option["target"]["count"]
                 or receipt["value"] != option["parameter"]["value"]):
             raise ModelError(f"Incorrect coverage or value in {view}.")
@@ -208,6 +243,7 @@ def audit_batch(study_id):
                 issues.append("Completed count differs from budget without a verified early stop.")
         return {"study_id": study_id, "status": state["status"], "budget": state["max_rounds"],
                 "contract_sha256": fingerprint(folder / "contract.json"), "context_sha256": context_digest(contract, baseline),
+                "date_series": date_series_digest(contract, baseline),
                 "baseline_metrics": location, "completed": len(prior), "unique_completed": len({r["option_id"] for r in prior}),
                 "measures": Counter(r["measure_type"] for r in prior), "remaining": sorted(options.keys() - seen),
                 "next_option": state.get("next_hypothesis", {}).get("option_id"),

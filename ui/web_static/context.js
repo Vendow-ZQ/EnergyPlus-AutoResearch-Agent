@@ -1,6 +1,6 @@
 import {enhanceSelect} from "./select.js";
 
-export function installContext({api,t,el,selected,navigate,transfer}) {
+export function installContext({api,t,el,selected,navigate}) {
   const dialog = document.getElementById("context-dialog");
   const body = document.getElementById("context-body");
   const add = (node,...children)=>{ node.append(...children); return node; };
@@ -12,11 +12,17 @@ export function installContext({api,t,el,selected,navigate,transfer}) {
   };
   const num = n=>Number.isFinite(n)?n.toFixed(2):"—";
   const signed = n=>Number.isFinite(n)?(n>0?"+":"")+num(n):"—";
-  const value = (x,p)=>p.unit==="m" && p.name==="thickness" ? Number((x*1000).toFixed(3))+" mm" :
+  const value = (x,p)=>p.shade ? t(p.shade.name,p.shade.en)+" "+x+" m" :
+    p.strategy ? t(p.strategy.name,p.strategy.en) : p.policy ? p.policy : p.board ? p.board.name+" "+p.board.thickness_mm+" mm" : p.product ? [p.product.kind==="parametric" ? p.product.cell+" "+p.product.role : p.product.manufacturer,p.product.name,"U "+p.product.u_factor,
+    "SHGC "+x,"VT "+p.product.visible_transmittance].join(" · ") : p.unit==="m" && p.name==="thickness" ? Number((x*1000).toFixed(3))+" mm" :
     x+(p.unit==="1"?"":" "+p.unit);
   const measure = key=>({
-    window_glazing:t("外窗 · SHGC","Windows · SHGC"),
-    roof_insulation:t("屋面保温厚度","Roof insulation"),
+    window_glazing:t("外窗玻璃","Window glazing"),
+    roof_insulation:t("屋面保温","Roof insulation"),
+    wall_insulation:t("外墙保温","Wall insulation"),
+    reflective_roof:t("屋面太阳吸收率","Roof solar absorptance"),
+    window_shading:t("外遮阳","Exterior shading"),
+    natural_ventilation:t("自然通风策略","Ventilation policy"),
     balcony_shading:t("阳台遮阳","Balcony shading"),
   }[key]||key);
   const fmt = c=>[c.resilience_index,c.outage_date+" "+String(c.start_hour).padStart(2,"0")+":00",
@@ -46,22 +52,35 @@ export function installContext({api,t,el,selected,navigate,transfer}) {
     part.append(lines,el("p",r.evaluation,"evidence"),link);
     return part;
   }
-  function show(group,host) {
-    const c=group.case;
-    const scope=el("div",null,"context-scope");
-    scope.append(el("strong",c.model_id+" · "+c.revision),el("p",c.zones.join(", ")),
-      el("p",c.weather_id+" · "+group.key.slice(0,12),"evidence"));
-    const rows=group.observations;
-    const repeated=rows.length-group.tested;
-    scope.append(el("p",[
-      t("批次 ","Batches ")+group.batches.length,t("已测参数组合 ","Options tested ")+group.tested+" / "+group.capacity,
-      t("重复观测 ","Repeats ")+repeated].join("   ·   ")));
+  function jump(batch, round, label) {
+    return action(label, () => { dialog.close(); navigate(batch, round); });
+  }
+
+  function dateEvidence(point) {
+    const dates = point.dates;
+    const positive = dates.filter(d => d.delta > 0).length;
+    const title = t(`在 ${dates.length} 个日期中有 ${positive} 次优于基准`,
+                    `Beat baseline on ${positive} of ${dates.length} dates`);
+    const part = add(el("details", null, "observation"), el("summary", title));
+    for (const d of dates) {
+      const row = add(el("div", null, "memory-proof"), el("strong", d.date),
+                      el("span", signed(d.delta) + t(" 分", " pts")));
+      for (const [batch, round] of d.sources) {
+        row.append(jump(batch, round, batch + t(" · 第 " + round + " 轮", " · Round " + round)));
+      }
+      part.append(row);
+    }
+    return part;
+  }
+
+  function trials(group) {
+    const host = el("div");
+    const rows = group.observations;
     const filter=el("label",null,"context-threshold");
     const input=el("input");
     Object.assign(input,{type:"number",min:"0",max:"100",step:"any",value:"0"});
-    filter.append(t("探索假设：综合分相对基准提升超过","Explore a score gain above"),input,t("分","points"));
+    filter.append(t("筛选综合分增幅大于","Highlight score gains above"),input,t("分","points"));
     const results=el("div");
-    const note=el("p",t("仅比较同条件仿真。复跑不增加独立样本，阈值筛选属于事后探索，不能证明真实建筑效果或全年节能。","Matched simulations only. Replays are not independent. This retrospective filter cannot establish real-world performance or annual savings."),"context-note");
     function draw() {
       const threshold=input.valueAsNumber;
       results.replaceChildren();
@@ -76,9 +95,9 @@ export function installContext({api,t,el,selected,navigate,transfer}) {
         const param={unit:series.unit,name:series.parameter};
         const base=value(first.baseline,param)+(Number.isFinite(first.baseline_max)?" – "+value(first.baseline_max,param):"");
         const above=series.points.filter(p=>!p.inconsistent && p.low>threshold);
-        section.append(add(el("header"),el("h3",measure(series.measure)),el("span","Baseline "+base)),
+        section.append(add(el("header"),el("h3",measure(series.measure)),el("span",t("基准 ","Baseline ")+base)),
           el("p",t("超过阈值的实测档位：","Observed settings above threshold: ")+
-            (above.map(p=>value(p.value,param)).join(", ")||t("暂无","None"))));
+            (above.map(p=>value(p.value,{...param,...p})).join(", ")||t("暂无","None"))));
         for (const p of series.points) {
           const trials=rows.filter(r=>r.id===p.id);
           const good=p.low>threshold&&!p.inconsistent;
@@ -90,8 +109,9 @@ export function installContext({api,t,el,selected,navigate,transfer}) {
           bar.style.width=(50*Math.abs(p.median_delta)/scale)+"%";
           meter.append(bar);
           const label=p.inconsistent?signed(p.low)+" … "+signed(p.high):signed(p.median_delta);
-          line.append(el("b",value(p.value,param)),meter,el("strong",label),badges);
+          line.append(el("b",value(p.value,{...param,...p})),meter,el("strong",label),badges);
           const row=add(el("div",null,"dose-row"),line);
+          if (p.dates) row.append(dateEvidence(p));
           for (const r of trials) {
             const evidence=source(r);
             if (r.regressions||r.limited) evidence.querySelector("summary").append(
@@ -107,43 +127,23 @@ export function installContext({api,t,el,selected,navigate,transfer}) {
     }
     input.oninput=draw;
     draw();
-    const next=el("div",null,"context-next");
-    next.append(el("h3",t("可继续验证的方案","Follow-up tests")));
-    const goals={narrow_sign_change:t("缩小收益变号区间","Narrow the sign-change interval"),
-      screen_new_family:t("探索新措施","Screen another measure"),test_neighbor:t("验证相邻档位","Test an adjacent setting"),
-      challenge_negative_result:t("检验负结果是否延续","Challenge a negative result")};
-    for (const n of group.next) next.append(el("p",measure(n.measure)+" · "+value(n.parameter.value,n.parameter)+" — "+goals[n.goal]));
-    if(!group.next.length) next.append(el("p",t("候选已测完。可另设断电日期进行外部验证。","All options tested. Validate on a held-out outage date.")));
-    next.append(el("p",t("建议来自本组全部观测。新批次默认隔离，仅导入你选择的归档及其上游记忆。","Suggestions use this entire group. New batches are isolated unless you explicitly select an archive and its ancestors."),"context-note"));
-    for(const b of group.batches) {
-      const entry=el("div",null,"memory-row");
-      const info=add(el("div"),el("b",b.id),el("p",b.parents.length?t("继承自 ","Inherited from ")+b.parents.map(k=>k.slice(0,10)).join(", "):t("无上游记忆","No parents")));
-      entry.append(info);
-      if (!b.archives.length) entry.append(el("span",t("尚未归档","Not archived")));
-      for(const key of b.archives) {
-        const btn=action(t("基于此记忆新建","Use in new batch"),()=>{dialog.close();transfer(key,c);});
-        info.append(el("code",key.slice(0,10)));
-        btn.title=key;
-        entry.append(btn);
-      }
-      next.append(entry);
-    }
-    host.replaceChildren(scope,filter,note,results,next);
+    host.append(filter, results);
+    return host;
   }
   function showReplication(campaign) {
     const {events,parameters}=campaign;
     const host=el("section",null,"replication");
     host.append(el("h3",campaign.name+" · "+campaign.model+" · "+campaign.hours+" h"),
       el("p",campaign.zones.join(", ")),
-      el("p",t("各日期单独对照未改造基准。表中为 10 分钟步长初筛增分，粗体下行是已有的 1 分钟复核增分。不同日期来自同一建筑，不能视作独立建筑样本。",
-        "Each date uses its own baseline. The first line shows 10-minute screening gains. Bold values below are 1-minute checks where available. Dates share a building."),"context-note"));
+      el("p", t("SET 增分 · 10 分钟初筛 · 粗体为 1 分钟复核",
+                "SET gain · 10-min screening · Bold values show 1-min checks"), "context-note"));
     const result=el("div",null,"contrast-scroll");
     function paint() {
       const index="SET";
       const table=el("table");
       const header=el("tr");
       header.append(el("th",t("措施","Intervention")),...events.map(e=>el("th",e.date+" "+String(e.hour).padStart(2,"0")+":00")),
-        el("th",t("改善场次","Positive")));
+        el("th",t("初筛改善场次","Positive screens")));
       table.append(add(el("thead"),header));
       const tbody=el("tbody");
       const keys=Object.keys(events[0].screen);
@@ -176,76 +176,204 @@ export function installContext({api,t,el,selected,navigate,transfer}) {
       });
       result.replaceChildren(...summaries,table);
     }
-    host.append(result,el("p",t("改善场次按 SET 初筛统计。交互项 = 组合增分 − 玻璃单项增分 − 屋面单项增分。只描述综合分的非加和性。","Positive counts use screening SET scores. Interaction = joint gain − glazing gain − roof gain. This measures non-additivity on the score scale only."),"context-note"),
+    host.append(result,
       el("p",events.map(e=>e.date+" · "+e.batch).join(" / "),"evidence"));
     paint();
     return host;
   }
-  async function openReplication() {
-    const seq=++request;
-    body.replaceChildren(el("p",t("正在核验各日期的仿真文件…","Checking paired simulation artifacts…"),"loading-label"));
-    try {
-      const data=await snapshot("/api/replications");
-      if(seq!==request||!dialog.open) return;
-      body.replaceChildren(...data.campaigns.map(showReplication));
-      if(!data.campaigns.length) body.append(el("p",t("还没有可比的跨日期实验。","No matched campaigns yet.")));
-      if(data.excluded.length) body.append(el("p",t("未通过核验：","Excluded: ")+data.excluded.join(", "),"form-error"));
-    } catch(error) {
-      if(seq===request) body.replaceChildren(el("p",error.message,"form-error"),action(t("重试","Retry"),openReplication));
-    }
+  let request = 0, activeKey;
+  dialog.addEventListener("close", () => {
+    request++;
+    activeKey = undefined;
+    body.replaceChildren();
+  });
+
+  function notebookPage(group, seq) {
+    const page = el("section", null, "memory-group");
+    const c = group.case;
+    const meta = el("p", [c.revision, c.zones.join(", "), c.weather_id.split("/").at(-1)].join(" · "), "context-note");
+    meta.title = c.weather_id;
+    page.append(meta);
+    const points = new Map(group.series.flatMap(s => s.points.map(p => [p.id,p])));
+    const panel = memoryGroup(group, points, seq);
+    page.append(panel);
+    const title = t(`实验依据 · ${group.batches.length} 个批次 · ${group.tested} 个参数组合`,
+                    `Evidence · ${group.batches.length} batches · ${group.tested} settings`);
+    const proof = add(el("details", null, "memory-evidence"), el("summary", title));
+    proof.open = !group.notes;
+    const draw = () => {
+      if (proof.open && proof.childElementCount === 1) proof.append(trials(group));
+    };
+    proof.ontoggle = draw;
+    draw();
+    page.append(proof);
+    for (const campaign of group.campaigns) page.append(campaignEvidence(campaign));
+    return page;
   }
-  // A modal session is a snapshot. Reopening always rechecks the artifacts.
-  const responses=new Map();
-  function snapshot(url) {
-    if (!responses.has(url)) {
-      const pending=api(url).catch(error=>{
-        if(responses.get(url)===pending) responses.delete(url);
-        throw error;
-      });
-      responses.set(url,pending);
-    }
-    return responses.get(url);
+
+  function campaignEvidence(campaign) {
+    return add(el("details",null,"memory-evidence"),
+      el("summary", campaign.name + t(` · ${campaign.events.length} 次断电对照`,
+        ` · ${campaign.events.length} paired outages`)), showReplication(campaign));
   }
-  dialog.addEventListener("close",()=>{request++;responses.clear();body.replaceChildren();});
-  let request=0;
-  async function open() {
-    const seq=++request;
-    if(!dialog.open) dialog.showModal();
-    body.replaceChildren(el("p",t("正在核验模型、仿真产物和指标…","Auditing models, simulation artifacts and metrics…"),"loading-label"));
+
+  function memoryGroup(group, points, seq) {
+    const section = el("div");
+    const facts = new Map(group.verified.map(f => [f.id, f]));
+    const label = f => measure(f.measure) + " " + value(f.value, {...f, name:f.measure.endsWith("insulation") ? "thickness" : ""});
+    const evidence = ids => {
+      const details = add(el("details", null, "observation"), el("summary", t("查看依据", "Evidence")));
+      for (const id of ids) {
+        const fact = facts.get(id);
+        details.append(el("strong",label(fact) + " · " + signed(fact.median_delta) + t(" 分", " pts")));
+        const point = points.get(id);
+        if (point?.dates) details.append(dateEvidence(point));
+        for (const row of group.observations.filter(r => r.id === id)) details.append(source(row));
+      }
+      return details;
+    };
+    for (const conflict of group.conflicts) {
+      section.append(el("p", measure(conflict.measure) + " " + value(conflict.parameter.value, conflict.parameter)
+        + t(" · 复跑结果冲突，待复核", " · Conflicting results need review"), "form-error"));
+    }
+    if (!group.notes) {
+      if (group.status === "conflict" || !group.verified.length) return section;
+      const best = group.verified.reduce((a,b) => a.median_delta >= b.median_delta ? a : b);
+      section.append(el("strong", t("已测最高分 · ", "Best tested · ") + label(best) +
+        t("，相对基准 ", " vs baseline ") + signed(best.median_delta) + t(" 分", " pts")));
+      const busy = group.status === "writing";
+      const failed = group.status === "failed";
+      const state = el("p", busy ? t("正在整理实验记忆…", "Reflecting on experiments…") :
+        failed ? t("模型反思失败，实验记录已保留。", "Reflection failed. Trial data retained.") :
+        t("已有仿真记录，尚无模型总结。", "Simulation data available. No model summary yet."));
+      const controls = add(el("div", null, "memory-controls"), state);
+      section.append(controls);
+      if (group.destination) {
+        const button = action(failed ? t("重试", "Retry") : t("生成总结", "Generate summary"), async () => {
+          const {host, model} = group.destination;
+          if (!confirm(t("将本组启用批次的假设、评价与仿真摘要发送至 ", "Send enabled trials’ hypotheses, reviews and simulation summaries to ") +
+            host + " · " + model + "?")) return;
+          button.disabled = true;
+          state.textContent = t("正在整理实验记忆…", "Reflecting on experiments…");
+          try {
+            await api("/api/memories/reflect", {batch:group.batches[0].id, destination:group.destination});
+            if (seq === request && dialog.open) await openMemories();
+          } catch(error) {
+            state.textContent = error.message;
+            button.disabled = false;
+          }
+        });
+        controls.append(button);
+      }
+      if (points.get(best.id)?.dates) section.append(dateEvidence(points.get(best.id)));
+      return section;
+    }
+    const notes = group.notes;
+    const block = (title, rows, render) => {
+      if (!rows.length) return;
+      const list = el("div", null, "memory-notes");
+      for (const row of rows) list.append(render(row));
+      section.append(add(el("div", null, "memory-line"), el("h4", title), list));
+    };
+    const claim = item => add(el("article"), el("p", item.text), evidence(item.refs));
+    block(t("实验结论", "Findings"), notes.conclusions, claim);
+    block(t("实验经验", "Lessons"), notes.experience, claim);
+    block(t("已检验假设", "Tested hypotheses"), notes.tested, item => {
+      const comparator = facts.get(item.against);
+      const target = comparator ? label(comparator) : t("基准", "baseline");
+      const result = item.supported ? t("优于", "beat ") : t("未优于", "did not beat ");
+      return add(el("article"), el("strong", label(facts.get(item.option)) + " · " + result + target +
+        " " + signed(item.delta) + t(" 分", " pts"), item.supported ? "hit" : ""),
+        el("p", item.text), evidence([...new Set([item.option, ...(item.refs || [])])]));
+    });
+    block(t("待验证假设", "Open hypotheses"), notes.pending, item => {
+      const point = group.settings[item.option];
+      const comparator = facts.get(item.against);
+      const target = comparator ? label(comparator) : t("基准", "baseline");
+      return add(el("article"), el("strong", measure(point.measure) + " " +
+        value(point.parameter.value, point.parameter) + t(" 能否优于" + target + "？", " · Can it beat " + target + "?")),
+        el("p", item.text), evidence(item.refs));
+    });
+    return section;
+  }
+
+  async function openMemories(managing = false) {
+    const seq = ++request;
+    body.replaceChildren(el("p", t("正在读取实验记忆…", "Loading experiment memory…"), "loading-label"));
     try {
-      const {groups,skipped,invalid_archives}=await snapshot("/api/context");
-      if(seq!==request||!dialog.open) return;
-      const host=el("div");
+      const {memories, groups, campaigns, skipped, excluded_campaigns, invalid_archives} = await api("/api/memories");
+      if (seq !== request || !dialog.open) return;
       body.replaceChildren();
-      if(groups.length) {
-        const select=el("select");
-        select.setAttribute("aria-label",t("选择可比工况","Select matched conditions"));
-        groups.forEach((g,i)=>select.add(new Option(fmt(g.case)+" · "+g.key.slice(0,6),String(i))));
-        select.selectedIndex=Math.max(0,groups.findIndex(g=>g.batches.some(b=>b.id===selected())));
-        select.onchange=()=>show(groups[select.selectedIndex],host);
-        body.append(select,host);
-        enhanceSelect(select);
-        select.onchange();
-      } else body.append(el("p",t("还没有满足核验条件的已完成批次。","No completed batches have passed this audit.")));
-      const reasons={outside_audit_scope:t("局部改造、全年或旧版口径","Local, annual or legacy scope"),
-        legacy_index:t("历史 HI 批次","Historical HI batch"),
-        masked:t("隐藏反馈","Masked feedback"),not_completed:t("未完成","Not completed"),
-        audit_failed_or_busy:t("核验失败或正在写入","Audit failed or busy")};
-      const details=add(el("details",null,"excluded"),el("summary",t("未纳入批次","Excluded batches")+" · "+skipped.length));
-      for(const row of skipped) details.append(el("p",row.batch+" · "+reasons[row.reason]));
-      body.append(details);
-      if(invalid_archives.length) body.append(el("p",t("归档校验失败：","Invalid archives: ")+invalid_archives.length,"form-error"));
-    } catch(error) {
-      if(seq===request) body.replaceChildren(el("p",error.message,"form-error"),action(t("重试","Retry"),open));
+      if (!memories.length && !groups.length && !campaigns.length)
+        body.append(el("p", t("暂无通过核验的实验记忆。", "No audited experiment memories yet.")));
+      const toolbar = el("div", null, "memory-toolbar");
+      const manager = add(el("details", null, "memory-manager"),
+        el("summary", t("管理记忆", "Manage memory")));
+      manager.open = managing === true || !groups.length;
+      const host = el("div");
+      body.append(toolbar,host);
+      if (groups.length) {
+        const choice = el("select");
+        choice.setAttribute("aria-label", t("实验工况", "Experimental conditions"));
+        groups.forEach(g => choice.add(new Option(g.case.model_id + " · " + fmt(g.case) + " · " + g.batches[0].id, g.key)));
+        const initial = groups.find(g => g.key === activeKey) ||
+          groups.find(g => g.batches.some(b => b.id === selected())) || groups[0];
+        choice.value = initial.key;
+        choice.onchange = () => {
+          activeKey = choice.value;
+          host.replaceChildren(notebookPage(groups[choice.selectedIndex], seq));
+        };
+        if (groups.length > 1) {
+          toolbar.append(choice);
+          enhanceSelect(choice);
+        } else toolbar.append(el("h3", initial.case.model_id + " · " + fmt(initial.case)));
+        choice.onchange();
+      }
+      if (memories.length) toolbar.append(manager);
+      for (const campaign of campaigns) body.append(campaignEvidence(campaign));
+      const missing = [...skipped.map(r => r.batch), ...excluded_campaigns];
+      if (missing.length || invalid_archives.length) {
+        const count = missing.length + invalid_archives.length;
+        const details = add(el("details",null,"excluded"), el("summary",
+          t(`${count} 条记录未纳入`, `${count} excluded records`)));
+        if (missing.length) details.append(el("p",missing.join(" · ")));
+        if (invalid_archives.length) details.append(el("p",t("归档校验失败 ", "Invalid archives ") + invalid_archives.length));
+        body.append(details);
+      }
+      if (groups.some(g => g.status === "writing")) {
+        setTimeout(() => {
+          if (seq === request && dialog.open) openMemories(manager.open);
+        }, 4000);
+      }
+      for (const {batch, enabled} of memories) {
+        const info = add(el("div"), el("strong", batch));
+        const error = el("p", null, "form-error");
+        error.hidden = true;
+        info.append(error);
+        const button = action(enabled ? t("停用", "Disable") : t("启用", "Enable"), async () => {
+          button.disabled = true;
+          error.hidden = true;
+          try {
+            await api("/api/memories", {batch, enabled: !enabled});
+            if (seq === request && dialog.open) await openMemories(true);
+          } catch (failure) {
+            error.textContent = failure.message;
+            error.hidden = false;
+            button.disabled = false;
+          }
+        });
+        button.setAttribute("aria-label", button.textContent + " " + batch);
+        manager.append(add(el("div", null, "memory-source"), info, button));
+      }
+    } catch (error) {
+      if (seq === request) body.replaceChildren(el("p", error.message, "form-error"),
+        action(t("重试", "Retry"), openMemories));
     }
   }
-  function mode(cross) {
-    document.getElementById("matched").setAttribute("aria-pressed", String(!cross));
-    document.getElementById("replications").setAttribute("aria-pressed", String(cross));
-    body.scrollTop=0;
-    if(cross) openReplication(); else open();
-  }
-  document.getElementById("context-open").onclick=()=>mode(false);
-  document.getElementById("matched").onclick=()=>mode(false);
-  document.getElementById("replications").onclick=()=>mode(true);
+
+  document.getElementById("context-open").onclick = () => {
+    if (!dialog.open) dialog.showModal();
+    body.scrollTop = 0;
+    openMemories();
+  };
 }

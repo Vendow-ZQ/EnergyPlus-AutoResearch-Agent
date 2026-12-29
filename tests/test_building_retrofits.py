@@ -22,7 +22,7 @@ class WholeBuildingRetrofitTest(TestCase):
         model = self.registered(TAOYUAN)
         options = frozen_options(model)
         self.assertEqual({(item["type"], item["target"]["count"]) for item in options},
-                         {("window_glazing", 141), ("roof_insulation", 29), ("reflective_roof", 29)})
+                         {("window_glazing", 141), ("roof_insulation", 29), ("reflective_roof", 29), ("window_shading", 141)})
         self.assertTrue(all(item["target"]["scope"] == BUILDING for item in options))
         self.assertEqual({pair[0] for pair in diagnostic_outputs(options, ["TZ_F05_B518"])},
                          {"Surface 814", "Window_F05_B518"})
@@ -48,7 +48,7 @@ class WholeBuildingRetrofitTest(TestCase):
                 with self.assertRaisesRegex(ModelError, "every approved object"):
                     prepare_operations({"measure": partial}, model, frozen_option=partial)
         partial_change = deepcopy(next(item for item in options if item["type"] == "window_glazing"))
-        partial_change["parameter"]["value"] = 0.30
+        partial_change["parameter"]["value"] += 0.01
         with self.assertRaisesRegex(ModelError, "glazing parameters"):
             prepare_operations({"measure": partial_change}, model, frozen_option=partial_change)
 

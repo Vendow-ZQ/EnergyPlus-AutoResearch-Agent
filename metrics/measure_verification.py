@@ -1,6 +1,7 @@
 """Read matched pairs of timestep physics evidence for a retrofit."""
 
 from math import fsum
+from ..energyplus.insulation import heat_flux_summary, FLUX
 from statistics import fmean
 
 from ..energyplus.building_scope import grouped
@@ -58,6 +59,9 @@ def compare_diagnostics(baseline, candidate, outputs, windows=None, *, absent_ba
                             row["baseline_evidence"] = "No corresponding equipment in the verified baseline input."
                         if times != other or minutes != other_minutes:
                             raise ModelError("Baseline and candidate diagnostic time axes differ.")
+                        if variable == FLUX and unit == "W/m2":
+                            row["flux_wh_m2"] = {k: heat_flux_summary(times, v, minutes)
+                                                 for k,v in (("baseline", left), ("candidate", right))}
                         differences = [b - a for a, b in zip(left, right, strict=True)]
                         row.update(status="measured", unit=unit, intervals=len(times), interval_minutes=minutes,
                                    baseline=summarize(left, minutes, times), candidate=summarize(right, minutes, times),
@@ -86,6 +90,64 @@ def measure_diagnostics(baseline, candidate, item):
     evidence = compare_diagnostics(baseline, candidate, outputs,
                                    measure.diagnostic_windows(*window) if measure.diagnostic_windows else None,
                                    absent_baseline=outputs if measure.missing_baseline else ())
+    if "strategy" in item.get("parameter", {}) and measure.key == "natural_ventilation":
+        from .door_verification import audit_doors
+        evidence["controls_audit"] = audit_doors(load_simulation_result(baseline).artifact_paths()[0],
+                                                run.artifact_paths()[0], item, outputs, window)
+    if "shade" in item.get("parameter", {}):
+        from ..energyplus.window_shading import VARIABLES
+        instruments = {name for name, _ in outputs}
+        if (run.settings.get("shadow") != "PixelCounting512" or not instruments
+                or set(outputs) != {(name, v) for name in instruments for v in VARIABLES}
+                or any(r["status"] != "measured" for r in evidence["outputs"])):
+            raise ModelError("Expected matched pixel shading, sunlit fraction and solar power series.")
+    if "board" in item.get("parameter", {}):
+        rows = evidence["outputs"]
+        if not rows or any(r.get("status") != "measured" or "flux_wh_m2" not in r for r in rows):
+            raise ModelError("Insulation verification requires matched, complete inner-face heat flux series.")
+        response_key = "wall_response" if item["type"] == "wall_insulation" else "roof_response"
+        evidence[response_key] = {"board_id": item["id"], "surfaces": [r["key"] for r in rows],
+                                  "flux_changed": any(r["changed_hours"] > 0 for r in rows)}
     if measure.audit_diagnostics:
         evidence["controls_audit"] = measure.audit_diagnostics(evidence, item)
     return evidence
+
+
+
+def paired_measure_evidence(before, after):
+    record = after.settings["model"]
+    item = record["operations"]["measure"]
+    if item["type"] == "window_shading" and "shade" in item["parameter"]:
+        from ..energyplus.exterior_shade import prepare
+        _, control = before.artifact_paths()
+        _, modified = after.artifact_paths()
+        receipt = record["verification"]["measures"][item["type"]]
+        checked = implementation(item["type"]).verify(control, modified, prepare(item), receipt)
+        return {"verified_window_panels": checked["target_count"], "shade_surfaces": len(checked["shades"]),
+                "physical_evidence": measure_diagnostics(before.reference, after.reference, item)}
+    if item["type"] == "natural_ventilation" and "strategy" in item["parameter"]:
+        from ..energyplus.door_controls import prepare
+        _, control = before.artifact_paths()
+        _, modified = after.artifact_paths()
+        receipt = record["verification"]["measures"][item["type"]]
+        checked = implementation(item["type"]).verify(control, modified, prepare(item), receipt)
+        return {"verified_doors": checked, "physical_evidence": measure_diagnostics(
+            before.reference, after.reference, item)}
+    return paired_insulation_evidence(before, after)
+
+
+def paired_insulation_evidence(before, after):
+    """Verify the actual insulation bindings and response for a chat A/B pair."""
+    record = after.settings["model"]
+    item = record["operations"]["measure"]
+    board = item["parameter"].get("board")
+    if not board:
+        return {}
+    _, control = before.artifact_paths()
+    _, modified = after.artifact_paths()
+    receipt = record["verification"]["measures"][item["type"]]
+    checked = implementation(item["type"]).verify(
+        control, modified, (item["target"]["members"], board), receipt)
+    kind = "wall" if item["type"] == "wall_insulation" else "roof"
+    return {kind+"_board": board, "verified_"+kind+"s": checked["target_count"],
+            "physical_evidence": measure_diagnostics(before.reference, after.reference, item)}

@@ -51,7 +51,7 @@ REGISTRY = {
                 reflective_roof.prepare, reflective_roof.apply, reflective_roof.verify, reflective_roof.describe,
                 diagnostics=reflective_roof.diagnostics, whole_building_options=reflective_roof.whole_building_options,
                 member_baseline=reflective_roof.member_baseline),
-        Measure("window_shading", ("外遮阳", "Window overhang"), window_shading.study_options,
+        Measure("window_shading", ("外遮阳", "Exterior shading"), window_shading.study_options,
                 window_shading.prepare, window_shading.apply, window_shading.verify, window_shading.describe,
                 diagnostics=window_shading.diagnostics, whole_building_options=window_shading.whole_building_options,
                 member_baseline=window_shading.member_baseline, audit_diagnostics=window_shading.audit_diagnostics),
@@ -123,14 +123,28 @@ def prepare_operations(values, baseline, *, frozen_option=None):
 
 def diagnostic_outputs(options, zones):
     keys = set()
+    # Exterior solar gains reach bedrooms through their unconditioned balconies.
+    witnesses = set(zones) | {zone + "_Balcony" for zone in zones}
     for option in options:
         measure = implementation(option["type"])
         if measure.diagnostics:
             target = option["target"]
             members = target.get("members", [target])
-            names = {row.get("diagnostic_key", row["name"]).casefold() for row in members if row.get("zone") in zones}
-            if grouped(option) and measure.key == "roof_pv":
+            names = {row.get("diagnostic_key", row["name"]).casefold() for row in members
+                     if row.get("zone") in witnesses}
+            if measure.key == "natural_ventilation" and "strategy" in option["parameter"]:
+                from .door_controls import diagnostics
+                selected = [r for r in members if r["zone"] in witnesses or r["balcony"] in witnesses]
+                keys.update(diagnostics(selected or members[:1]))
+            elif measure.key == "window_shading" and "shade" in option["parameter"]:
+                if not names:
+                    names.add(members[0]["name"].casefold())
+                keys.update(pair for pair in measure.diagnostics(option) if pair[0].casefold() in names)
+            elif grouped(option) and measure.key == "roof_pv":
                 keys.update(measure.diagnostics(option))
+            elif grouped(option) and "board" in option.get("parameter", {}) and not names:
+                # If scoring zones have no directly linked surface, retain one separate physical witness.
+                keys.add(min(measure.diagnostics(option)))
             elif grouped(option):
                 keys.update(pair for pair in measure.diagnostics(option) if pair[0].casefold() in names)
             elif names:

@@ -18,7 +18,8 @@ from .list_models import LIST_MODELS_TOOL, get_model_inventory
 from .query_model_objects import QUERY_MODEL_OBJECTS_TOOL, query_model_objects
 from .read_experiment_evidence import READ_EXPERIMENT_EVIDENCE_TOOL, read_experiment_evidence
 from ..research.doe import frozen_design
-from .retrofit_options import LIST, CREATE, DESIGN, list_options, build_registered
+from .retrofit_options import SHADES, list_exterior_shading, VENTILATION, list_ventilation_strategies
+from .retrofit_options import WALLS, list_wall_assemblies, ROOFS, list_roof_assemblies, LIST, CREATE, DESIGN, list_options, build_registered
 from .read_research_context import CONTEXT_TOOL, read_research_context
 from .read_file import READ_FILE_TOOL, read_file
 from .record_retrofit_plan import RECORD_RETROFIT_PLAN_TOOL, record_retrofit_plan
@@ -30,6 +31,10 @@ from .set_window_glazing import SET_WINDOW_GLAZING_TOOL, set_window_glazing
 
 
 TOOLS = {
+    SHADES["name"]: (SHADES, list_exterior_shading),
+    VENTILATION["name"]: (VENTILATION, list_ventilation_strategies),
+    WALLS["name"]: (WALLS, list_wall_assemblies),
+    ROOFS["name"]: (ROOFS, list_roof_assemblies),
     DESIGN["name"]: (DESIGN, frozen_design),
     LIST["name"]: (LIST, list_options),
     CREATE["name"]: (CREATE, build_registered),
@@ -57,7 +62,7 @@ TOOL_SCHEMAS = [schema for schema, _ in TOOLS.values()]
 PARAMETER_TYPES = {
     "string": (str,), "boolean": (bool,), "integer": (int,), "number": (int, float), "array": (list,), "object": (dict,),
 }
-MODEL_READ_TOOLS = {LIST["name"], LIST_MODELS_TOOL["name"], INSPECT_MODEL_TOOL["name"], QUERY_MODEL_OBJECTS_TOOL["name"]}
+MODEL_READ_TOOLS = {SHADES["name"], VENTILATION["name"], WALLS["name"], ROOFS["name"], LIST["name"], LIST_MODELS_TOOL["name"], INSPECT_MODEL_TOOL["name"], QUERY_MODEL_OBJECTS_TOOL["name"]}
 READ_ONLY_TOOLS = MODEL_READ_TOOLS | {DESIGN["name"], CONTEXT_TOOL["name"], READ_FILE_TOOL["name"], RUN_TERMINAL_TOOL["name"], READ_EXPERIMENT_EVIDENCE_TOOL["name"]}
 READ_ACTIONS = {
     "record_retrofit_plan": {"get", "list"},

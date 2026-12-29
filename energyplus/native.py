@@ -25,6 +25,13 @@ def energyplus_executable() -> Path | None:
                 bundled = Path(openstudio).resolve().parents[1] / "EnergyPlus" / "energyplus"
                 if bundled.is_file():
                     return bundled.resolve()
+        from .openstudio import resolve_openstudio
+        try:
+            bundled = resolve_openstudio().parents[1] / "EnergyPlus" / "energyplus"
+            if bundled.is_file():
+                return bundled.resolve()
+        except FileNotFoundError:
+            pass
     return None
 
 
@@ -36,7 +43,7 @@ def convert_idf(path: Path, executable: Path | None) -> dict:
         source = shutil.copyfile(path, temp / "input.idf")
         result = subprocess.run(
             [str(executable), "--convert-only", str(source)], cwd=temp,
-            capture_output=True, text=True, timeout=45, check=False,
+            capture_output=True, text=True, timeout=240, check=False,
         )
         error_log = temp / "eplusout.err"
         log = error_log.read_text(encoding="utf-8", errors="replace") if error_log.is_file() else ""

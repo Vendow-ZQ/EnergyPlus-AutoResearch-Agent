@@ -9,7 +9,7 @@ BUILD_EXPERIMENT_MODEL_TOOL = {
     "name": "build_experiment_model",
     "description": "Implement selected measures from a saved retrofit plan on a copy of the registered model. "
                    "Returns a numbered candidate after reading back the edits and translating OSW models to IDF. "
-                   "The chat interface accepts glazing or a registered roof_insulation option. "
+                   "For wall or roof insulation use list_wall_assemblies or list_roof_assemblies and build_registered_retrofit by board ID. "
                    "For other supported model fields use an exact source edit and checks.",
     "parameters": {"type": "object", "properties": {
         "model_id": nonempty("Registered baseline model ID."),
@@ -18,10 +18,6 @@ BUILD_EXPERIMENT_MODEL_TOOL = {
         "measure_numbers": {"type": "array", "items": {"type": "integer", "minimum": 1}, "minItems": 1, "maxItems": 8,
                             "description": "One-based positions of the measures being implemented."},
         "candidate_id": nonempty("Optional experiment model number. Auto-assigned if omitted."),
-        "roof_insulation": {"type": "object", "properties": {
-            "surface_id": nonempty("Exact approved exterior roof OSM surface handle."),
-            "thickness_m": {"type": "number", "minimum": 0, "description": "One of this roof's approved thicknesses in meters."},
-        }, "required": ["surface_id", "thickness_m"], "additionalProperties": False},
         "glazing": {"type": "array", "minItems": 1, "maxItems": 12, "items": {
             "type": "object", "properties": {
                 "window_name": nonempty("Exact OSM fixed or operable SimpleGlazing window name."),

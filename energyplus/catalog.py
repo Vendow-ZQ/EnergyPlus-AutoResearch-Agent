@@ -87,11 +87,23 @@ def revision_folders(root: Path) -> list[Path]:
 
 def list_models() -> dict[str, Any]:
     models, issues = [], []
+    superseded = set()
     for folder in revision_folders(MODEL_ROOT.resolve()):
         try:
-            models.append(read_revision(folder).describe())
+            revision = read_revision(folder)
+            row = revision.describe()
+            if revision.manifest.get("preferred_experiment_baseline") is True:
+                row["preferred_experiment_baseline"] = True
+                previous = revision.manifest.get("supersedes")
+                if valid_id(previous) and previous != folder.name:
+                    superseded.add((folder.parent.name, previous))
+            models.append(row)
         except (ModelError, OSError) as exc:
             issues.append({"model_id": folder.parent.name, "revision": folder.name, "error": str(exc)})
+    # Preserve frozen manifests and candidate identities when a successor is installed.
+    for row in models:
+        if (row["model_id"], row["revision"]) in superseded:
+            row.pop("preferred_experiment_baseline", None)
     return {"model_root": str(MODEL_ROOT), "models": models, "issues": issues}
 
 
@@ -105,3 +117,19 @@ def get_model(model_id: Any, revision: Any = None) -> ModelRevision:
         if revision is None or folder.name == revision:
             return read_revision(folder)
     raise ModelError("Model revision not found. Use list_models to see available models.")
+
+
+def retrofit_profile(model: ModelRevision) -> str:
+    """Calibrated packages share a geometry family. Keep their actual revision for provenance."""
+    manifest = model.manifest
+    if (model.folder.parent.name == "taoyuan_11a_b_l0"
+            and manifest.get("previous_geometry") == "taoyuan_20261227_014000"
+            and manifest.get("uniform_envelope") is True and manifest.get("calibration")
+            and manifest.get("solver_input") and manifest.get("source_idf_sha256")):
+        from ..workspace import fingerprint
+        if fingerprint(local_path(model.folder, manifest["solver_input"])) != manifest["source_idf_sha256"]:
+            raise ModelError("Calibrated balcony model does not match the registered solver input.")
+        if model.folder.name == "taoyuan_20261227_r6":
+            return model.folder.name
+        return "taoyuan_20261227_r5"
+    return model.folder.name

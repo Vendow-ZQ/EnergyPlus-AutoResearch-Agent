@@ -50,7 +50,15 @@ def design(options, factors, method, budget, seed):
         if "baseline_max" in p:
             baseline.update(value=None, range=[p["baseline"], p["baseline_max"]])
         levels = [dict(id=o["id"], value=o["parameter"]["value"]) for o in items]
-        if len({r["value"] for r in levels}) != len(levels):
+        for level, item in zip(levels, items):
+            for key in ("shade", "strategy"):
+                if key in item["parameter"]:
+                    level[key] = item["parameter"][key]
+            if "board" in item["parameter"]:
+                level["board"] = item["parameter"]["board"]
+            if "product" in item["parameter"]:
+                level["product"] = item["parameter"]["product"]
+        if len({(r["value"], r.get("product", r.get("board", r.get("shade", {}))).get("id")) for r in levels}) != len(levels):
             raise ModelError("Ambiguous level.")
         levels.append(baseline)
         levels.sort(key=lambda r: (r["value"] is not None, r["value"]))

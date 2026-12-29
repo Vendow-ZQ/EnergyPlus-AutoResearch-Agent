@@ -59,6 +59,8 @@ class SimulationResult:
             fields["annual_timesteps_per_hour"] = self.settings["annual_timesteps_per_hour"]
         if self.settings.get("outage_hours", DEFAULT_OUTAGE_HOURS) != DEFAULT_OUTAGE_HOURS:
             fields["outage_hours"] = self.settings["outage_hours"]
+        if self.settings.get("shadow"):
+            fields["shadow"] = self.settings["shadow"]
         if self.settings.get("diagnostic_outputs"):
             fields.update({key: self.settings[key] for key in ("diagnostic_outputs", "diagnostic_sha256")})
         if self.paired_id is not None:
