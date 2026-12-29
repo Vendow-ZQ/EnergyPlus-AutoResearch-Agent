@@ -192,9 +192,21 @@ class TransferTests(TestCase):
             lines.append(json.dumps(dict(timestamp=f"2026-12-17T00:00:0{second}Z", type="event_msg", payload=data))+"\n")
         result = turn_counts(lines)
         self.assertEqual((result["elapsed_s"],result["total_tokens"],result["cached_input_tokens"]), (3,15,5))
-        handler = Mock(path="/usage")
-        WorkbenchHandler.do_GET(handler)
-        self.assertIn("Time &amp; Tokens", handler.respond.call_args.args[1].decode())
-        handler.path = "/api/usage"
+        handler = Mock(path="/api/usage")
         WorkbenchHandler.do_GET(handler)
         handler.reply.assert_called_once_with(200, batch_snapshot())
+
+
+    def test_retired_workbench_urls(self):
+        for path, target in [("/classic", "/#planner"), ("/usage", "/#usage")]:
+            handler = Mock(path=path)
+            WorkbenchHandler.do_GET(handler)
+            handler.send_response.assert_called_once_with(302)
+            handler.send_header.assert_called_once_with("Location", target)
+        handler = Mock(path="/")
+        WorkbenchHandler.do_GET(handler)
+        self.assertNotIn(b"/classic", handler.respond.call_args.args[1])
+        for path in ("/app.js", "/context.js", "/research.js"):
+            handler = Mock(path=path)
+            WorkbenchHandler.do_GET(handler)
+            self.assertEqual(handler.reply.call_args.args[0], 404)

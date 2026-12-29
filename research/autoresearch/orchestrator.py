@@ -56,6 +56,8 @@ class ExperimentOrchestrator:
         self.folder = folder
         self.round_number = 0
         self.cancelled = False
+        self.before_run = lambda: None
+        self.report = lambda *args, **kwargs: None
         folder.mkdir(parents=True, exist_ok=False)
         save_json(folder / "protocol.json", dict(version=1, scope=scope.model_dump(), options=dict(self.options),
                                                  budget=budget, workers=workers))
@@ -113,7 +115,10 @@ class ExperimentOrchestrator:
 
         # Persist individual receipts when ready. Release the complete round in design order.
         def run(spec):
+            self.before_run()
             save_json(directory / f"{spec.run_id}.start.json", dict(started=datetime.now(UTC).isoformat()))
+            self.report("simulate", kind="tool", round=self.round_number, run=spec.run_id,
+                        payload={"options": spec.options})
             return execute_one(self.executor, spec)
 
         with ThreadPoolExecutor(max_workers=min(self.workers, len(specs))) as pool:
@@ -121,6 +126,8 @@ class ExperimentOrchestrator:
             for future in as_completed(futures):
                 receipt = future.result()
                 save_json(directory / f"{receipt.spec.run_id}.json", receipt.model_dump())
+                self.report(receipt.status, kind="observe", round=self.round_number, run=receipt.spec.run_id,
+                            payload=receipt.model_dump())
             receipts = [future.result() for future in futures]
         self.cancelled = any(r.status == "cancelled" for r in receipts)
         observations = tuple(Observation(run_id=r.spec.run_id, options=r.spec.options, set_score=r.set_score)

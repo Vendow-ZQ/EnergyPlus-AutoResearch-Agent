@@ -35,6 +35,8 @@ class EnergyPlusExecutor:
     compute: Callable
     folder: Path
     reference: Callable
+    native_minutes: int = 1
+    prepared_control: Callable | None = None
 
     def execute(self, spec: RunSpec) -> RunReceipt:
         if spec.scope != self.scope or any(i not in self.options for i in spec.options):
@@ -42,12 +44,17 @@ class EnergyPlusExecutor:
         choices = [self.options[i] for i in spec.options]
         if len({o["type"] for o in choices}) != len(choices):
             raise ModelError("Choose one setting per factor.")
-        row = self.compute(choices)
-        if (row["cache_hit"] is not False or tuple(row["options"]) != spec.options
+        shared = not choices and self.prepared_control is not None
+        row = self.prepared_control() if shared else self.compute(choices)
+        if (row["cache_hit"] is not shared or tuple(row["options"]) != spec.options
                 or row["audit"]["interval_minutes"] != self.scope.minutes
                 or row["inputs"]["in.idf"] != row["outputs"]["in.idf"]):
-            raise ModelError("Expected a fresh solve with matching options, timestep and submitted IDF.")
-        if not choices and self.scope.minutes == 1:
+            raise ModelError("Unexpected result source, options, timestep or submitted IDF.")
+        if shared:
+            if (self.scope.minutes != self.native_minutes or row["inputs"]["in.idf"] != self.scope.baseline_idf
+                    or not row.get("control_ref") or not row["outputs"].get("eplusout.sql") or row["solver_s"] != 0):
+                raise ModelError("Invalid prepared control.")
+        elif not choices and self.scope.minutes == self.native_minutes:
             if (row["inputs"]["in.idf"] != self.scope.baseline_idf
                     or any(row[k] != v for k, v in self.reference().items())):
                 raise ModelError("Control does not reproduce the prepared baseline.")

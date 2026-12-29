@@ -66,3 +66,42 @@ def batch_outage_curve(study_id: str, round_number: int, zone: str, index: str) 
             "end_hour": (window[1] - start).total_seconds() / 3600,
             "interval_minutes": INTERVAL_MINUTES, "baseline": series(baseline),
             "candidate": series(candidate) if candidate else None}
+
+
+def campaign_curve(study, identity, batch_id, run_id, zone, index):
+    """Compare verified artifacts only with their own batch's same-fidelity control."""
+    from .autoresearch.campaign import view
+    from ..workspace import fingerprint, workspace_path
+
+    require_visible_study(study_path(study))
+    item = view(study, identity)
+    batch = next((b for b in item.get("batches", []) if b["id"] == batch_id), None)
+    if not batch or index not in {"air", "SET"}:
+        raise ModelError("Unknown batch or temperature index.")
+    verified = [t for r in batch["rounds"] for t in r["tasks"] if t["status"] == "verified"]
+    task = next((t for t in verified if t["id"] == run_id), None)
+    control = next((t for t in verified if not t["options"]), None)
+    if not task or not control:
+        raise ModelError("Waiting for verified control and run.")
+    base = load_simulation_result(read_json(study_path(study)/"state.json")["baseline"]["run"])
+    if zone and zone not in base.zones:
+        raise ModelError("Unknown evaluation zone.")
+    zones = (zone,) if zone else tuple(base.zones)
+    start, restore, end = base.outage_window()
+    duration = restore - start
+    window = start - duration, min(restore + duration, end)
+
+    def series(row):
+        data = read_json(workspace_path(row["artifact"]))
+        sql = workspace_path(data["folder"] + "/eplusout.sql")
+        stat = sql.stat()
+        signature = stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+        if (row["audit"]["interval_minutes"] != item["limits"]["minutes"]
+                or fingerprint(sql) != data["outputs"]["eplusout.sql"]):
+            raise ModelError("Simulation output does not match the verified run.")
+        return read_curve(sql, signature, zones, *window, index)
+
+    return dict(index=index, threshold_c=THRESHOLDS.get(index), interval_minutes=INTERVAL_MINUTES,
+                start_hour=-duration.total_seconds()/3600, restore_hour=duration.total_seconds()/3600,
+                end_hour=(window[1]-start).total_seconds()/3600, baseline=series(control),
+                candidate=None if task is control else series(task))

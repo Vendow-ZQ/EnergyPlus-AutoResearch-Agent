@@ -166,9 +166,10 @@ class ModelClient:
 
     def stream(
         self, messages: list[dict[str, Any]], emit: EventSink, *, tools: Sequence[dict[str, Any]],
-        tools_enabled: bool = True, check_cancel: Callable[[], None] | None = None,
+        tools_enabled: bool = True, check_cancel: Callable[[], None] | None = None, english_only: bool = True,
     ) -> ModelTurn:
-        messages = with_language_instruction(messages)
+        if english_only:
+            messages = with_language_instruction(messages)
         read_stream = stream_responses if self.config.api_format == "responses" else stream_chat_completion
 
         def request(mark_open):

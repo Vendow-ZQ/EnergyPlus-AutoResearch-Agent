@@ -112,7 +112,7 @@ def describe(item):
 
 def registered(model):
     return (model.folder.parent.name == "taoyuan_11a_b_l0"
-            and retrofit_profile(model) in {"taoyuan_20261227_r5", "taoyuan_20261227_r6"})
+            and retrofit_profile(model) in {"taoyuan_20261227_r5", "taoyuan_20261227_r6", "taoyuan_20261227_r7"})
 
 
 def native_panes(model, target):

@@ -22,7 +22,7 @@ def member_baseline(row):
 
 
 def options(model):
-    if retrofit_profile(model) == "taoyuan_20261227_r6":
+    if retrofit_profile(model) in {"taoyuan_20261227_r6", "taoyuan_20261227_r7"}:
         yield from door_controls.options(model)
         return
     if inner_balcony.registered(model):

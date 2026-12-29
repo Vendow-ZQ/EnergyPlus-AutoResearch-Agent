@@ -10,7 +10,10 @@ from .store import study_path
 
 def compare(screen, full):
     keys = ("study_id", "contract_sha256", "baseline_sql", "baseline_idf", "source_weather_sha256", "criteria")
-    if (screen["minutes"] != 10 or full["minutes"] != 1 or screen.get("trim") or full.get("trim")
+    native_repeat = (screen.get("screening_only") is False and full.get("screening_only") is False
+                     and full["minutes"] == 10 and full.get("reuse") is False
+                     and all(row.get("cache_hit") is False for row in full["rows"]))
+    if (screen["minutes"] != 10 or (full["minutes"] != 1 and not native_repeat) or screen.get("trim") or full.get("trim")
             or any(screen.get(k) != full.get(k) for k in keys)):
         raise ModelError("Expected matched full-period screening and confirmation runs.")
     quick, exact = [{tuple(r["options"]): r for r in report["rows"]} for report in (screen, full)]

@@ -199,7 +199,7 @@ class ResearchLoopTest(unittest.TestCase):
         (self.root/"contract.json").write_text(json.dumps(frozen))
         idf = self.root/"input.idf"
         idf.write_text("test")
-        native = (self.root, frozen, None, None, idf, None, None, candidates)
+        native = (self.root, frozen, Mock(audit={"interval_minutes": 1}), None, idf, None, None, candidates)
         hashes = {"in.idf": "b"*64}
         solver = Mock(side_effect=lambda choices: dict(options=[o["id"] for o in choices], cache_hit=False,
                                                        inputs=hashes, outputs=hashes,

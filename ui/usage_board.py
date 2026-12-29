@@ -170,7 +170,7 @@ def render_batches(data, selected=None, *, language="en"):
     return f"""<!doctype html>
 <html lang="{t("zh-CN", "en")}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{title} · AutoResearch</title>
-<link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/usage.css"></head>
+<style>{(Path(__file__).parent/"web_static/style.css").read_text()}{(Path(__file__).parent/"web_static/usage.css").read_text()}</style></head>
 <body><main>
 <header class="topbar"><div class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
 <div><strong>AutoResearch</strong><small>ENERGYPLUS</small></div></div>

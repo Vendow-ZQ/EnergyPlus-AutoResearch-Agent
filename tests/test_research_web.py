@@ -30,7 +30,7 @@ class ResearchWebTest(TestCase):
         self.payload = dict(glass="g", roof="r", minutes=10, workers=2, hypothesis="Test interaction")
         idf = self.source / "base.idf"
         idf.write_text("demo")
-        native = (self.source, self.contract, None, None, idf, None, None, self.options)
+        native = (self.source, self.contract, Mock(audit={"interval_minutes": 1}), None, idf, None, None, self.options)
         self.enterContext(patch.object(physics_matrix, "native_context", return_value=native))
         self.enterContext(patch.object(physics_matrix, "prepare_solver", return_value=self.solve))
         self.enterContext(patch.object(research_job, "resolve_openstudio", return_value=Path("mock")))

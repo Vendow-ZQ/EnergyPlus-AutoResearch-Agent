@@ -261,7 +261,7 @@ if __name__ == "__main__":
     parser.add_argument("campaign")
     parser.add_argument("--init", type=Path, help="Initialize a new campaign using a protocol JSON")
     parser.add_argument("--workers", type=int, default=4, choices=range(1,9))
-    parser.add_argument("--confirm", action="store_true", help="Run both holdout nominations at 1 minute")
+    parser.add_argument("--confirm", action="store_true", help="Run both holdout nominations at the baseline timestep")
     args = parser.parse_args()
     root = campaign_dir(args.campaign)
     if args.init:

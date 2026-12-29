@@ -53,16 +53,15 @@ def catalog(frozen, grants):
             for o in frozen["candidates"] if o["type"] in grants and o["target"].get("scope") == "whole_building"}
 
 
-def propose(request, agenda, options, limits, history):
+def propose(request, agenda, options, limits, history, emit=None):
     if (request.profile, request.model) == ("local", "reference"):
         choices = []
         for i, h in enumerate(agenda.hypotheses, 1):
             axes = [h.factors] if set(h.factors) <= set(NATIVE) else [[k] for k in h.factors]
             for factors in axes:
-                if limits.minutes == 1 or set(factors) <= set(NATIVE):
-                    choices.append((i, h, factors))
+                choices.append((i, h, factors))
         if not choices:
-            raise ModelError("当前开放的措施需使用 1 分钟原步长。")
+            raise ModelError("缺少可用的实验因素。")
         batches = []
         for n in range(limits.batches):
             i, h, factors = choices[n % len(choices)]
@@ -80,8 +79,8 @@ def propose(request, agenda, options, limits, history):
                "the finite axes. bayes uses GP-UCB. beam expands neighbors of verified leaders. Choose levels "
                "as [] for automatic selection or one authorized starting ID per factor in order for ablation. "
                "Only window_glazing + roof_insulation may be paired. Other measures require singleton batches "
-               "and one-minute fidelity. Never claim a split test identifies an interaction.",
-               dict(agenda=agenda.model_dump(), options=options, limits=limits.model_dump(), history=history))
+               "and the native baseline timestep. Never claim a split test identifies an interaction.",
+               dict(agenda=agenda.model_dump(), options=options, limits=limits.model_dump(), history=history), emit=emit)
 
 
 def bayesian_rank(candidates, observed, vectors):
@@ -103,12 +102,12 @@ def bayesian_rank(candidates, observed, vectors):
 
 class DesignTool:
     def __init__(self, spec, question, options, limits, seed):
-        validate_factors(spec.factors, question.factors)
+        validate_factors(spec.factors, question.factors, source=f"实验设计 H{spec.hypothesis}")
         if (spec.width or 0) > limits.width or (spec.rounds or 0) > limits.rounds:
             raise ModelError("批次设计超过授权的轮数或每轮方案上限。")
         limits = limits.model_copy(update={"width": spec.width or limits.width, "rounds": spec.rounds or limits.rounds})
-        if not set(spec.factors) <= set(NATIVE) and (len(spec.factors) > 1 or limits.minutes != 1):
-            raise ModelError("仅窗和屋面支持组合及 10 分钟筛选。其他措施请独立分批，使用 1 分钟步长。")
+        if not set(spec.factors) <= set(NATIVE) and len(spec.factors) > 1:
+            raise ModelError("仅窗和屋面支持组合。其他措施请独立分批，使用基准原步长。")
         if limits.method not in ("auto", spec.tool):
             raise ModelError("设计工具与指定方法不符。")
         self.axes = [sorted((i for i, o in options.items() if o["factor"] == k),

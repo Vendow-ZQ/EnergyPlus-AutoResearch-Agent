@@ -1,6 +1,6 @@
 {
   "model_id": "taoyuan_11a_b_l0",
-  "compatible_revisions": ["taoyuan_20261217_031115", "taoyuan_20261227_r5", "taoyuan_20261227_r6"],
+  "compatible_revisions": ["taoyuan_20261217_031115", "taoyuan_20261227_r5", "taoyuan_20261227_r6", "taoyuan_20261227_r7"],
   "revision": "taoyuan_20261124_105137",
   "source": "models/taoyuan_11a_b_l0/inputs/l1_parameters.json",
   "wall_insulation": {
@@ -19,7 +19,7 @@
     "construction": "L1 Flat Concrete Roof Proxy",
     "material": "Roof Render Independent Solar Absorptance",
     "baseline_absorptance": 0.45,
-    "baseline_absorptance_by_revision": {"taoyuan_20261227_r5": 0.72, "taoyuan_20261227_r6": 0.72},
+    "baseline_absorptance_by_revision": {"taoyuan_20261227_r5": 0.72, "taoyuan_20261227_r6": 0.72, "taoyuan_20261227_r7": 0.72},
     "allowed_absorptance": [0.30, 0.35],
     "basis": "Roof solar absorptance sensitivity points within the model's 0.30–0.75 range; leave thermal emissivity and conductivity unchanged."
   }

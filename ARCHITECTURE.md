@@ -12,7 +12,35 @@
 
 ### 三层框架与迁移边界
 
-主工作台由 [campaign.py](research/autoresearch/campaign.py) 连接三层。基准批号标识已核验的环境，不占用研究内的 Batch 编号。
+工作台以一项可以反复修订的研究为入口。研究者给出问题、工况、授权与资源上限。系统分别保存研究计划和实验设计，供研究者查看、下游程序解析。研究者确认执行后，数值算法在同一批次内自适应选点。完成后的解释与局限可供下一版计划参考。是否修改研究问题由用户发起。
+
+```mermaid
+flowchart TD
+    UI["研究计划 → 实验设计 → 实验执行"] -->|提交动作或查询版本| API["ui/web.py · HTTP 接口"]
+    API --> WF["workflow.py · 基准匹配后的任务与版本管理"]
+    WF --> P["L3 · planning.py"]
+    P -->|agenda.json| O["L2 · design.py"]
+    O -->|program.json| C["campaign.py · 校验、启动、结算"]
+    C --> B["每批一个 ExperimentOrchestrator"]
+    B -->|锁定本轮 RunSpec| E["L1 · 并行执行器"]
+    E --> S["OpenStudio 或 IDF 改模 → EnergyPlus → 独立 SET 审计"]
+    S -->|RunReceipt| B
+    B -->|整轮核验后选下一组参数| B
+    B --> L["会话账本与核验产物"]
+    L --> M["memory.py · 生成有来源的总结"]
+    M -->|重做计划或设计时按权限读取| C
+    C -->|限定范围的历史摘要| P
+    C -->|限定范围的历史摘要| O
+    C --> A["events.jsonl · 进度与计量事件"]
+    A -->|SSE| UI
+    A --> T["meter.py · 时间与用量"]
+    T --> H["hierarchy.py · 构建研究树"]
+    M --> H
+    L --> H
+    H --> V["研究记忆与资源消耗"]
+```
+
+### 研究决策与执行权限
 
 | 决策 | 可变部分 | 程序核验与约束 |
 |---|---|---|
@@ -20,9 +48,21 @@
 | [L2 实验设计](research/autoresearch/design.py) | 模型调用 `design_experiments` 为各批绑定假设、子空间、方法及预算内的轮次与方案数。消融补对照，LHS 分层，贝叶斯优化按高斯过程置信上界选点，束搜索扩展高分近邻 | 工具从冻结档位中选参数。先预览并核对首轮，再按整轮观测自动选点。后续轮次不再请求模型。未核验项使本批停止，其他批独立结算 |
 | [L1 实验执行](research/autoresearch/executor.py) | 按冻结方案调用 IDF 或 OpenStudio 工具，独立目录实算 | 无假设和历史成绩输入。不得自行增减参数或换方案。回传核验结果，失败不计为零分 |
 
-研究按 `workbench/autoresearch/<基准批号>/campaigns/<Campaign>/` 保存计划、设计、调用用量和作业状态。`program.json` 保存计划指纹和各 Batch 绑定的会话号。每个会话的 Round 记录计划，Design 是轮内的方案行，Run 是该行的独立回执，首版不自动重试。并行批次共享 Worker 上限，按整除静态分配，余量不再派工。未确认设计不会求解。
+**工具调用边界。** 在线模式下模型以结构化工具参数提交研究计划、设计策略。L2 的 Python 工具负责计算具体选点。批内后续轮次不请求 LLM 逐案选点。批次和版本完成后可以有额外的总结请求。固定规则模式走相同的契约与执行路径。模型请求或契约校验失败时，计划或设计保留错误，不能自动转为本地方案。总结失败时可以保存标明来源的本地统计，不改变求解结果。
 
-启用记忆时，读取同一基准批号、同一契约且历史授权包含于本次授权的最近三项已完成研究。每项提供至多 32 个核验观察，明确标注步长。只有同批、相同档位、已结算的完整四格才计算交互。初版代理模型使用离散水平序号归一化的坐标，参数排序和核长度尚未做方法有效性验证。系统暂不支持任意措施的联合编译或预算内的全局最优保证。
+**版本、基准与文件。** 基准 `study` 是一份可复用的冻结环境，包含模型、天气、断电、评价热区和候选集。研究名仅供显示。新研究用 `family` 隔离历史，重做计划会产生新的 `plan_id`，同一计划重做设计保留 `plan_id`。首版计划与首次设计可以共用版本目录。重做或重跑创建新版本，用 `parent` 追溯来源。不得以名称、日期或前端版本序号关联证据。
+
+| 数据位置 | 写入与读取 |
+|---|---|
+| `workbench/autoresearch/<study>/campaigns/<id>/research.json`、`stage.json` | [workflow.py](research/autoresearch/workflow.py) 保留身份、请求、阶段状态和失败原因。准备基准和生成计划可由一次请求串联 |
+| 同目录 `agenda.json` | 目标、研究条件、候选授权、指标、假设、预期与可用历史。设计前重新检查冻结契约与实投模型 |
+| 同目录 `program.json` | 计划指纹、各批假设和策略、精度、种子、上限、首轮方案与独立会话号。执行前核对程序指纹、计划指纹、首轮和预算 |
+| `workbench/autoresearch/<study>/<session>/ledger/round-<n>/` | `intent.json`、`plan.json`、运行回执和 `evidence.json` 按轮保留。方案行 D01 等在轮内编号，回执以会话和运行 ID 定位 |
+| 版本目录的 `memory/` 与 `events.jsonl` | [memory.py](research/autoresearch/memory.py) 存带证据签名的批次及版本总结。[activity.py](research/autoresearch/activity.py) 追加事件，供进度展示和资源计量。事件与文字解释不能代替回执 |
+
+**并发与记忆。** 按 `⌊Worker 总上限 / 并行批数⌋` 静态分配每批并发，余量不派工。只有同批同档位、整轮已结算且四项通过核验时才计算评分交互。重做时优先查父版本，最多读取三项同研究、同基准契约、授权范围相容的已完成版本，每项至多 32 条核验观察。未完成的父版本可作为假设来源，重跑不增加独立观测。离散 GP-UCB 使用归一化档位序号，不能据此假定各类材料间有连续的物理距离。
+
+### 独立研究循环与复用模块
 
 [run_research](research/autoresearch/__init__.py) 由 Python 或 Web 的固定规划任务调用，整轮结算后才允许下一次决策。单项实验、全网格矩阵和跨批对照各自保留独立入口。一个会话只绑定一份冻结协议、一个策略组和一种精度。独立会话之间不自动导入记忆或物理缓存。
 
@@ -32,9 +72,9 @@
 | L2 [ExperimentOrchestrator](research/autoresearch/orchestrator.py) | `conduct(intent) → RoundEvidence` | 注入 `design(intent, DesignState) → DesignBatch`。选点可读已尝试组合与核验成绩。支持显式行和 `DesignBatch.from_doe`，后者核对路由，带来源的提案还要匹配批号与契约指纹。只派工传入的行，必要基准和对照由设计策略显式安排 |
 | L1 [ExperimentExecutor](research/autoresearch/executor.py) | `execute(RunSpec) → RunReceipt` | 每次仅处理一个方案，空集代表原状。输入不含假设。核对回执身份，坏回执和异常都作为失败。线程并发时需保证执行器可重入。原生适配器对接独立 EnergyPlus 子进程 |
 
-**依赖边界。** [契约](research/autoresearch/contracts.py)使用冻结记录和元组。[装配入口](research/autoresearch/native.py)经 `physics_matrix.native_context` 核验 Web 基准，只向 L1 注入选定候选和计算函数。整栋窗与屋面支持 1 或 10 分钟 IDF 求解。其他已授权单因素走 [OpenStudio 单项执行](research/autoresearch/single.py)，限原步长，校验提交的 IDF 与物理响应。原状走同精度 IDF 对照。
+**依赖边界。** [契约](research/autoresearch/contracts.py)使用冻结记录和元组。[装配入口](research/autoresearch/native.py)经 `physics_matrix.native_context` 核验 Web 基准，只向 L1 注入选定候选和计算函数。整栋窗与屋面支持 1 或 10 分钟 IDF 求解。其他已授权单因素走 [OpenStudio 单项执行](research/autoresearch/single.py)，限原步长，校验提交的 IDF 与物理响应。原状按同精度对照规则处理。
 
-**L1 验收。** 每项必须实际求解。回执核对方案、步长和求解前后的 IDF 指纹。1 分钟原状还需与准备基准的 IDF、审计、诊断及指标相符。10 分钟筛选单独求解原状。内阳台模型在此步长下若原 IDF 留空预热上限，所有设计统一提高到 100 天，保留原收敛容差、EMS 和正式运行期。显式上限及 1 分钟模型不改。仍有严重错误的输出一律拒收。
+**L1 验收。** 改造行必须实际求解。新设计若与已准备基准的原步长一致，可显式绑定 `control_ref`。原状行校验身份与输入指纹，从基准 SQL 复算指标并核对审计，保留来源、`cache_hit=true` 和 `solver_s=0`。原状占一个设计行，物理求解数不增加。旧契约和显式重跑中没有此引用时仍求解原状。回执核对方案、步长和求解前后的 IDF 指纹。原步长原状还需与准备基准的 IDF、审计、诊断及指标相符。新工作台的 R7 和荔园 R4 采用原生 10 分钟气象和热区步长，原状保留原 IDF。历史 1 分钟基准转 10 分钟筛选时单独求解原状。若该转换中的内阳台模型原 IDF 留空预热上限，所有设计统一提高到 100 天，保留原收敛容差、EMS 和正式运行期。显式上限及 1 分钟模型不改。仍有严重错误的输出一律拒收。
 
 **账本与上下文。** 新会话使用独立目录，拒绝覆盖。原生运行写入 `workbench/autoresearch/<批号>/<会话>/`。每行核验摘要在 `artifacts/`，原生 IDF 求解目录也留在此处。OpenStudio 单项求解目录由摘要的 `folder` 指向。`ledger/` 中的 `protocol.json` 保存范围、候选、预算与并发，`research.json` 保存研究目标和反馈设置。独立规划循环另存可见上下文。各轮先存意图和锁定计划，随后按完成顺序落回执，整轮结束后按设计顺序生成 `evidence.json`。仅合格观测进入下一轮。失败详情、日志与原始路径不传入 Planner。独立规划循环启用 `masked` 还会隐藏选点、成绩和失败 ID，中层仍读真实观测。此处是对象接口隔离，尚无不可信插件沙箱或完整盲测验收。
 
@@ -51,7 +91,7 @@
 
 ### 当前入口
 
-系统目标是支持多种 **EnergyPlus 模型与研究任务**。通用核心管理模型登记、实验契约、规划、改模、仿真、评价和逐轮记录。模型适配器提供特定输入格式和对象的操作能力，任务配置指定研究问题、情景和指标。论文实例使用桃源与荔园模型，评价热韧性、全年能耗与冷热负荷。首个闭环试点使用桃源 B518。Web 研究批次以结构化候选运行已登记的多类措施，验收记录见开发 SOP。Web 单项实验由 `research/outage_study.py` 的 Python 驱动推进，批次状态、事件和仿真回执保存在本地。`research/graph.py` 保留 LangGraph 编排原型。
+系统目标是支持多种 **EnergyPlus 模型与研究任务**。通用核心管理模型登记、实验契约、规划、改模、仿真、评价和逐轮记录。模型适配器提供特定输入格式和对象的操作能力，任务配置指定研究问题、情景和指标。论文实例使用桃源与荔园模型，评价热韧性、全年能耗与冷热负荷。首个闭环试点使用桃源 B518。Web 研究批次以结构化候选运行已登记的多类措施，验收记录见开发 SOP。历史单项实验由 `research/outage_study.py` 的 Python 驱动推进，批次状态、事件和仿真回执保存在本地。`research/graph.py` 保留 LangGraph 编排原型。
 
 单项实验运行于一台机器，每批次一个 Agent、最多一个未结算作业。三层研究的一个后台作业支持批次并行和轮内并行，同一批按轮串行。研究者可以直接选择建筑模型，也可以让 Agent 根据任务比较已登记模型的覆盖范围和缺项。研究者确认实际采用的基准和契约后启动批次。
 
@@ -148,22 +188,23 @@
 
 ### 页面与会话边界
 
-[四页工作台](ui/web_static/campaign.html)通过 [campaign.js](ui/web_static/campaign.js) 访问 `/api/environments` 与 `/api/batches/<基准批号>/campaigns`。后者按研究编号读取，写操作分为 plan、design、execute、stop。旧[单项工具](ui/web_static/index.html)保留独立入口，删除原始批次后工作台不再列出其研究。
+[工作台](ui/web_static/campaign.html)用 [campaign.js](ui/web_static/campaign.js) 保留选中版本、表单草稿与查看状态。页面刷新后以服务端记录为准。研究计划按研究选取，实验设计按计划选取，实验执行按设计与批次选取。两份查看报告展示相应 JSON 的业务字段。重做不会覆盖已锁定的计划或已完成的结果。
 
-| 入口 | 交互与数据来源 |
+| 前端动作 | 后端请求与责任 |
 |---|---|
-| `#planner`（默认）、`#orchestrator`、`#executor`、`#memory` | 同一研究的四个视图。基准准备复用原有工具，定计划、定设计和真实求解分别提交 |
-| `/classic#research` | [research.js](ui/web_static/research.js) 保留固定窗和屋面四组对照及旧会话读取 |
-| `/classic#single` | 打开单项活动流和报告。模型选择、复跑、追加、暂停与恢复均作用于单项批次。离开时关闭活动流，后台计算继续 |
-| 实验记忆与资源消耗 | 使用既有批次来源和事件。三层会话不写入单项轮次、记忆或批次用量 |
+| 加载模型和匹配工况 | `GET /api/options`、`/api/targets`、`/api/environments`。由已登记模型和工况筛选候选，最终权限仍由冻结清单决定 |
+| 新建、重做、执行 | `POST /api/research` 为新工况建基准并开始计划。已有环境使用 `POST /api/batches/<study>/campaigns`，动作包括 `start_plan`、`start_design`、`execute`、`pause`、`resume`、`stop`、`replay` |
+| 查看版本与实况 | `GET /api/research` 读取索引，`GET /api/batches/<study>/campaigns?id=<id>` 回读状态与结果。[实况面板](ui/web_static/campaign_activity.js) 另经 `activity` 订阅事件。基准准备时连接底层批次，研究阶段按版本隔离 |
+| 查看结果 | [执行页](ui/web_static/campaign_results.js) 展示逐行状态、指标和同批对照，经 `outage-curve` 查询已核验方案曲线。室温曲线供诊断，断电优化终点固定为 SET |
+| 记忆与计量 | [两种视图](ui/web_static/campaign_usage.js) 共用 `GET /api/research-tree`。[hierarchy.py](research/autoresearch/hierarchy.py) 投影研究、计划、实验设计、批次、轮次和运行。[meter.py](research/autoresearch/meter.py) 分开统计阶段有效时间、模型用量和仿真累计时间，不重复叠加父子节点 |
 
-[Web 服务](ui/web.py)通过 [research_job](research/research_job.py) 处理 `/api/batches/<批号>/research`。GET 可带 `?session=<会话号>`，返回会话索引和所选会话的协议及逐轮记录。POST 接受 `hypothesis`、`glass`、`roof`、`minutes`、`workers`，或单独的 `stop` 会话号。后台进程继承批次锁，预检失败也保存终态。会话根目录的 `result.json` 和工作进程锁记录 Web 任务状态，`stop` 文件请求取消。原有 Python 会话沿用账本，无需这些文件。
+**运行生命周期。** 计划和设计使用服务进程内的后台线程。执行由独立进程持有基准锁。暂停在检查点阻止新工作，在途请求或求解可完成。关闭浏览器不会取消任务。服务中断后应检查状态与回执，不能假设自动续跑。版本重跑另建会话，批次重跑沿用种子与策略，轮次重跑冻结原方案行。
 
-页面按设计行顺序读取回执，核对协议、任务标识和整轮证据。只有完整匹配的四组观测才能计算交互。单行核验通过、整轮结算、会话终止是三个独立状态。关闭页面不取消作业。中断后需新建会话，保留原账本。
+**历史兼容。** `/classic` 和 `/usage` 跳转至当前工作台对应入口。旧固定四组任务的 `/api/batches/<study>/research` 与独立 Python 会话账本仍由 [research_job.py](research/research_job.py) 处理。旧会话不会自动变成新研究的观测。
 
 ### 两种实验怎样共享证据
 
-Web 单项循环每轮只接收一种冻结的整栋措施。建批时保存契约摘要、模型树哈希、候选、可见字段策略、失败处理和显式迁移快照。准备基准后，`research/building_summary.py` 从求解器的实际 IDF 提取构造层、方位、面积、代表层倍率和相邻热区。`research/retrofit_options.py` 汇总构件原值及分布。v3 起将这两部分、基准结果、可选 ID 和允许的历史投影交给选案器。模型没有文件或工具入口。v1、v2 仍按原结构读取。开窗比例、材料来源及缺项仍须回查模型，摘要不推断未知信息。
+历史单项循环每轮只接收一种冻结的整栋措施。建批时保存契约摘要、模型树哈希、候选、可见字段策略、失败处理和显式迁移快照。准备基准后，`research/building_summary.py` 从求解器的实际 IDF 提取构造层、方位、面积、代表层倍率和相邻热区。`research/retrofit_options.py` 汇总构件原值及分布。v3 起将这两部分、基准结果、可选 ID 和允许的历史投影交给选案器。模型没有文件或工具入口。v1、v2 仍按原结构读取。开窗比例、材料来源及缺项仍须回查模型，摘要不推断未知信息。
 
 1. 单项通过 `build_experiment_model` 修改冻结 OSM 副本，核对转译输入，再用同一情景求解。提交前先写请求摘要和计数，恢复后对照已保存引用或按原 ID 重提。持有候选锁的 `scenario_runs.py` 匹配原作业，同键异参拒绝。指标、评价、批末假设分别落盘。原始日志保留崩溃前无返回的请求。
 2. 组合由 `research/physics_matrix.py` 从同批经审计 IDF 独立构造整栋玻璃 × 屋面试验。单层玻璃和屋面保温仅在所有材料使用者都属于目标集合时直接修改。桃源内阳台模型先由 `inner_balcony.inventory` 核对常开洞口、几何和通风，再由 `native_panes` 校验成对窗扇、普通窗面与冻结清单。玻璃方案新建独立等效构造，仅重绑目标窗面，保留洞口、内门和原有共享材料。EnergyPlus 将每份实投 IDF 转为 epJSON，逐项比对完整预期模型。每个工况单独求解，复用断电审计与 SQL 指标函数。组合没有额外 OSM，独立保存设计和预算，不写入单项轮次。
@@ -209,7 +250,7 @@ OSM 是 OpenStudio 模型，OSW 描述一次 OpenStudio 工作流，最终提交
 2. **物理执行**使用 `research/physics_matrix.native_context`，从实际提交的断电 IDF 做全楼两因素设计。几何与材料共享关系、求解输入、网电状态和 SQL 时序沿用同一审计。原步长提名只补跑目标工况的入选方案，重读该工况 Web 基准。两因素完整消融仍用原矩阵入口。加速来自进程池按工作进程传输模型、合并电表和供电日程扫描、共享同工况物理结果及对已封存记录做哈希校验。
 3. **决策**在 `research/transfer_policy.decide` 完成。输入限候选特征、允许的父批次观察及本批已揭示结果。按归一化 SHGC 降幅、厚度增幅、二者乘积拟合无截距岭回归，正则系数 0.1，每个来源批次总权重 1，本轮每个观察权重 1。最大预测 SET 评分增量优先，同分用种子和候选 ID 摘要打破。程序先校验和保存动作，再按键取实测仿真结果。预测不能写成仿真分数。这是同进程函数接口隔离，信任本地实现，若未来加载第三方策略应使用独立进程和只允许按 ID 查询的接口。
 4. **记忆与评价**中，逐轮观察和 SQL 引用是情景记忆，拟合系数是有适用范围的经验，选案与预算规则是固定程序。只读 B01 或 B01 加 B03，两个对照组的结果永不用于拟合。结束后 `learning_review` 对比无记忆、只读第一批与固定最大改造规则。即便通过也只进入独立验证，不自动修改线上提示词、模型权重或评价标准。
-5. **计量**由 `research/usage.py` 读取工作区中的聚合快照及 Web 事件，`ui/usage_board.py` 提供页面与离线导出。Web 的 /usage 和 /api/usage 只读取实验批次状态和事件。按事件间隔累计至最后一条记录，排除暂停与等待启动时间，基准准备和后续提案各自单列。开发计量与跨批次报告仅用于离线导出。仅手动执行 `--capture-turn` 时按当前线程最近任务的累计计数器作差，保存起止时间与计数。输入包括命中缓存部分。研究模型调用按逻辑请求去重，未上报的次数单列。
+5. **计量**由 `research/usage.py` 读取工作区中的聚合快照及 Web 事件，`ui/usage_board.py` 提供离线导出。工作台通过 `/api/research-tree` 汇总用量，`/api/research-usage` 提供版本明细。/api/usage 只读取实验批次状态和事件。按事件间隔累计至最后一条记录，排除暂停与等待启动时间，基准准备和后续提案各自单列。开发计量与跨批次报告仅用于离线导出。仅手动执行 `--capture-turn` 时按当前线程最近任务的累计计数器作差，保存起止时间与计数。输入包括命中缓存部分。研究模型调用按逻辑请求去重，未上报的次数单列。
 
 完整记录位于 `workbench/campaigns/<名称>/`。轮次动作和观察分开原子写入，重启后重放并比对已存在的记录。报告哈希和原始文件哈希用于检测意外变更，未提供防恶意篡改的外部签名。
 

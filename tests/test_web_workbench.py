@@ -183,6 +183,22 @@ class WebWorkbenchTest(unittest.TestCase):
         for goal in options["search_goals"]:
             self.assertEqual(OutageSettings.model_validate({**self.settings, "search_goal":goal}).search_goal, goal)
 
+    def test_workbench_offers_only_r7_and_r4_with_their_registered_weather(self):
+        handler = Mock(path="/api/options")
+        r7 = "taoyuan_11a_b_l0/taoyuan_20261227_r7"
+        r4 = "liyuan_2_tower/liyuan_20261227_r4"
+        models = [dict(id=key, weather_id=key+"/inputs/weather.epw")
+                  for key in (r4, "taoyuan_11a_b_l0/taoyuan_20261227_r6", r7, "liyuan_2_tower/liyuan_20261227")]
+        weather = {m["weather_id"]: (None, {"id": m["weather_id"]}) for m in models}
+        with (patch("agent.ui.web.inventory", return_value=(models, weather)),
+              patch("agent.ui.web.annual_inventory", return_value={}),
+              patch("agent.ui.web.list_chat_models", return_value=[])):
+            WorkbenchHandler.do_GET(handler)
+        status, choices = handler.reply.call_args.args
+        self.assertEqual(status, 200)
+        self.assertEqual([row["id"] for row in choices["models"]], [r7, r4])
+        self.assertEqual([w["id"] for w in choices["weather"]], [r7+"/inputs/weather.epw", r4+"/inputs/weather.epw"])
+
     def test_multi_zone_batch_includes_all_five_metrics_and_validates_annual_scope(self):
         payload = {key: value for key, value in self.settings.items() if key not in {"window", "primary_metric"}}
         payload.pop("resilience_index", None)

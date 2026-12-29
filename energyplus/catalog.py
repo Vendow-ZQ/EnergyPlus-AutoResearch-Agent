@@ -129,7 +129,7 @@ def retrofit_profile(model: ModelRevision) -> str:
         from ..workspace import fingerprint
         if fingerprint(local_path(model.folder, manifest["solver_input"])) != manifest["source_idf_sha256"]:
             raise ModelError("Calibrated balcony model does not match the registered solver input.")
-        if model.folder.name == "taoyuan_20261227_r6":
+        if model.folder.name in {"taoyuan_20261227_r6", "taoyuan_20261227_r7"}:
             return model.folder.name
         return "taoyuan_20261227_r5"
     return model.folder.name

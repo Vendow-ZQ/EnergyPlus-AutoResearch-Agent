@@ -21,12 +21,12 @@ from ..research.activity import activity_after
 from ..research.compare_fidelity import latest_confirmed
 from ..research.memory import archive, memory_records, set_enabled
 from ..research import matrix_job, research_job
-from ..research.autoresearch import campaign
+from ..research.autoresearch import campaign, meter, workflow
 from ..research.design_space import capabilities
 from ..research.retrofit_options import frozen_options
 from ..research.application import active_glazing_job, study_status
 from ..research.outage_catalog import ANNUAL_GROUPS, METRICS, annual_inventory, inventory, selectable_zones
-from ..research.outage_curve import batch_outage_curve
+from ..research.outage_curve import batch_outage_curve, campaign_curve
 from ..research.outage_study import (FINAL, OutageSettings, configure_planner, create_batch, drive_batch, extend_batch,
                                     remaining_strategies, replay_round, stop_batch)
 from ..research.store import require_visible_study, study_path
@@ -35,17 +35,17 @@ from ..workspace import candidate_lock
 
 
 STATIC = Path(__file__).with_name("web_static")
+# Restrict new workbench selections without changing the inventory used for replay.
+WORKBENCH_MODELS = ("taoyuan_11a_b_l0/taoyuan_20261227_r7", "liyuan_2_tower/liyuan_20261227_r4")
 ROUTE = re.compile(r"/api/batches/([A-Za-z0-9][A-Za-z0-9_.-]{0,127})(?:/(stop|resume|extend|replay|prepare|planner|activity|delete|outage-curve|memory|confirmation|matrix|research|campaigns))?")
-ASSETS = {"/": ("campaign.html", "text/html"), "/classic": ("index.html", "text/html"),
+ASSETS = {"/": ("campaign.html", "text/html"),
           "/campaign.js": ("campaign.js", "text/javascript"), "/campaign.css": ("campaign.css", "text/css"),
-          "/app.js": ("app.js", "text/javascript"),
-          "/research.js": ("research.js", "text/javascript"),
-          "/research.css": ("research.css", "text/css"),
-          "/context.js": ("context.js", "text/javascript"),
-          "/context.css": ("context.css", "text/css"),
+          "/campaign_activity.js": ("campaign_activity.js", "text/javascript"),
+          "/campaign_results.js": ("campaign_results.js", "text/javascript"),
+          "/campaign_usage.js": ("campaign_usage.js", "text/javascript"),
+          "/campaign_ui.js": ("campaign_ui.js", "text/javascript"),
           "/select.js": ("select.js", "text/javascript"),
           "/outage_chart.js": ("outage_chart.js", "text/javascript"),
-          "/usage.css": ("usage.css", "text/css"),
           "/style.css": ("style.css", "text/css"),
           "/markdown-it-15.0.3.mjs": ("markdown-it-15.0.3.mjs", "text/javascript")}
 
@@ -259,7 +259,7 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
         port = self.server.server_port
         return self.headers.get("Host") in {f"localhost:{port}", f"127.0.0.1:{port}"}
 
-    def stream_activity(self, folder: Path) -> None:
+    def stream_activity(self, folder: Path, *, source=None) -> None:
         require_visible_study(folder)
         cursor = self.headers.get("Last-Event-ID", "")
         offset = int(cursor) if re.fullmatch(r"[0-9]{1,18}", cursor) else 0
@@ -275,7 +275,7 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             keepalive = monotonic() + 8
             while (folder / "state.json").is_file() and not (folder / ".deleted").is_file():
                 initial = offset
-                for offset, record in activity_after(folder, offset):
+                for offset, record in activity_after(source or folder, offset):
                     self.wfile.write(f"id: {offset}\nevent: activity\ndata: ".encode() + record + b"\n\n")
                 if offset != initial:
                     keepalive = monotonic() + 8
@@ -295,18 +295,17 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             if url.path in ASSETS:
                 name, mime = ASSETS[url.path]
                 return self.respond(200, (STATIC / name).read_bytes(), mime)
-            if url.path in ("/usage", "/api/usage"):
+            if url.path in ("/classic", "/usage"):
+                self.send_response(302)
+                self.send_header("Location", "/#usage" if url.path == "/usage" else "/#planner")
+                self.end_headers()
+                return
+            if url.path == "/api/usage":
                 from ..research.usage import batch_snapshot
-                from .usage_board import render_batches
                 data = batch_snapshot()
                 for item in data["studies"]:
                     if item["status"] in {"running", "preparing"} and not driver_locked(study_path(item["study"])):
                         item["status"] = "interrupted"
-                if url.path == "/usage":
-                    query = parse_qs(url.query)
-                    html = render_batches(data, query.get("batch", [None])[0],
-                                          language=query.get("lang", ["en"])[0])
-                    return self.respond(200, html.encode(), "text/html")
                 return self.reply(200, data)
             if url.path == "/api/replications":
                 from ..research.replication import replications
@@ -319,7 +318,9 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                 return self.reply(200, ledger())
             if url.path == "/api/options":
                 models, weather = inventory()
-                return self.reply(200, {"models": models, "weather": [data for _, data in weather.values()],
+                by_id = {model["id"]: model for model in models}
+                models = [by_id[key] for key in WORKBENCH_MODELS if key in by_id]
+                return self.reply(200, {"models": models, "weather": [weather[m["weather_id"]][1] for m in models],
                                         "annual_weather": [data for _, data in annual_inventory(weather).values()],
                                         "annual_groups": ANNUAL_GROUPS,
                                         "search_goals": get_args(OutageSettings.model_fields["search_goal"].annotation),
@@ -330,12 +331,40 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                 model = get_model(values.get("model_id", [None])[0], values.get("revision", [None])[0])
                 all_options = frozen_options(model)
                 options = [{**{k:o[k] for k in ("id", "parameter", "labels", "type")},
-                            "required":o["target"].get("required_scenario")} for o in all_options]
+                            "scope":o["target"].get("scope"), "required":o["target"].get("required_scenario")} for o in all_options]
                 return self.reply(200, {"zones": selectable_zones(model), "options": options,
                                         "capabilities": capabilities(all_options, all_options)})
             if url.path == "/api/batches":
                 include_deleted = parse_qs(url.query).get("include_deleted") == ["1"]
                 return self.reply(200, {"batches": batches(include_deleted=include_deleted)})
+            if url.path in ("/api/research", "/api/research-usage", "/api/research-tree"):
+                records = []
+                standalone = []
+                for row in batches():
+                    if row["kind"] != "outage":
+                        continue
+                    study = row["id"]
+                    records.extend(campaign.listing(study))
+                    root = research_job.root(study)
+                    if url.path == "/api/research" and root.is_dir():
+                        for session in research_job.sessions(study)["sessions"]:
+                            if not research_job.optional(root/session["id"]/"ledger"/"research.json").get("campaign"):
+                                standalone.append(dict(session, study=study))
+                records.sort(key=lambda r: r["created"], reverse=True)
+                if url.path in ("/api/research-usage", "/api/research-tree"):
+                    from ..research.usage import batch_snapshot
+                    data = batch_snapshot()
+                    baseline = {r["study"]: row for r in data["studies"] for row in r["rounds"] if row["round"] == 0}
+                    for row in records:
+                        path = campaign.folder(row["study"], row["id"])
+                        row.update(meter.usage(path, row["status"], baseline.get(row["study"])))
+                    if url.path == "/api/research-tree":
+                        from ..research.autoresearch.hierarchy import project
+                        family = parse_qs(url.query).get("family", [None])[0]
+                        roots = project(records, family)
+                        return self.reply(200, dict(data, roots=roots))
+                    return self.reply(200, dict(data, campaigns=records))
+                return self.reply(200, dict(campaigns=records, sessions=standalone))
             if url.path == "/api/environments":
                 items = []
                 for row in batches():
@@ -343,8 +372,8 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                         continue
                     try:
                         env = campaign.baseline(row["id"])
-                        items.append({k: env[k] for k in ("study", "title", "date", "duration", "model")} |
-                                     {"zones": len(env["zones"])})
+                        items.append({k: env[k] for k in ("study", "title", "date", "duration", "model", "weather", "hour")} |
+                                     {"zones": len(env["zones"]), "zone_ids": list(env["zones"])})
                     except (OSError, ValueError, KeyError, TypeError):
                         continue
                 return self.reply(200, {"items": items})
@@ -370,9 +399,15 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                     require_visible_study(study_path(match[1]))
                     return self.reply(200, latest_confirmed(match[1]))
                 if match[2] == "activity":
-                    return self.stream_activity(study_path(match[1]))
+                    identity = parse_qs(url.query).get("campaign", [None])[0]
+                    source = campaign.folder(match[1], identity) if identity else None
+                    return self.stream_activity(study_path(match[1]), source=source)
                 if match[2] == "outage-curve":
                     query = parse_qs(url.query)
+                    if "campaign" in query:
+                        return self.reply(200, campaign_curve(match[1], query["campaign"][0],
+                            query["batch"][0], query["run"][0], query.get("zone", [""])[0],
+                            query.get("index", ["SET"])[0]))
                     return self.reply(200, batch_outage_curve(match[1], int(query.get("round", ["0"])[0]),
                                                              query.get("zone", [""])[0], query.get("index", ["SET"])[0]))
             self.reply(404, {"error": "找不到该页面。"})
@@ -408,6 +443,19 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                     raise ModelError("找不到可管理的实验记忆。")
                 set_enabled(payload["batch"], payload["enabled"])
                 return self.reply(200, {"batch": payload["batch"], "enabled": payload["enabled"]})
+            if self.path == "/api/research":
+                request = campaign.PlanRequest.model_validate(payload.get("request"))
+                workflow.title(payload.get("name"), "2000-01-01", request.language)
+                settings = payload.get("conditions")
+                if not isinstance(settings, dict) or set(settings) != {
+                    "model_id", "revision", "zones", "weather_id", "outage_date", "start_hour", "outage_hours"
+                } or not settings["zones"]:
+                    raise ModelError("请选择完整的研究条件。")
+                identity = create_batch(dict(settings, resilience_index="SET", max_rounds=1, policy="reference",
+                                             report_metrics=request.report_metrics))
+                selected = workflow.start(identity, dict(action="start_plan", name=payload.get("name"),
+                                                         request=request.model_dump()), prepare=True)
+                return self.reply(202, campaign.dashboard(identity, selected))
             if self.path == "/api/batches":
                 identity = create_batch(payload)
                 start_driver(identity, prepare_only=True)

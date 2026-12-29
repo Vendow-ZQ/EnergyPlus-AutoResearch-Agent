@@ -148,7 +148,7 @@ def bind_balcony_glass(text, expected, item, glass):
 
 def build(text, model, choices, minutes):
     expected = deepcopy(model)
-    if minutes == 10:
+    if minutes == 10 and next(iter(expected["Timestep"].values())).get("number_of_timesteps_per_hour") != 6:
         text = patch(text, "Timestep", "", 6)
         next(iter(expected["Timestep"].values()))["number_of_timesteps_per_hour"] = 6
         if inner_balcony.APERTURE in expected.get("Construction", {}):
@@ -291,11 +291,13 @@ def factorial(rows, index):
 
 def prepare_solver(batch, root, run, frozen, executable, weather, idf, minutes, reuse, cancel_file):
     """Bind one audited environment. The caller chooses individual rows or a full grid."""
-    if minutes == 10:
+    if minutes == run.audit["interval_minutes"]:
+        pass  # The registered subhourly EPW already matches this control.
+    elif minutes == 10 and run.audit["interval_minutes"] == 1:
         aggregate_weather(weather, batch / "screen.epw")
         weather = batch / "screen.epw"
-    elif minutes != 1:
-        raise ModelError("Invalid solver timestep.")
+    else:
+        raise ModelError("Requested timestep does not match the frozen weather and baseline.")
     model = convert_idf(idf, executable)
     if inner_balcony.APERTURE in model.get("Construction", {}):
         inner_balcony.inventory(idf)
@@ -330,8 +332,8 @@ def native_context(study_id, ids):
     weather = local_path(driver.baseline.folder, read_json(driver.baseline.entry)["weather_file"], base=driver.baseline.entry.parent)
     executable = energyplus_executable()
     if (not executable or fingerprint(executable) != run.settings["solver_sha256"]
-            or fingerprint(weather) != run.settings["weather_sha256"] or run.audit["interval_minutes"] != 1):
-        raise ModelError("Solver, 1-minute baseline or weather does not match.")
+            or fingerprint(weather) != run.settings["weather_sha256"] or run.audit["interval_minutes"] not in (1, 10)):
+        raise ModelError("Solver, baseline or weather does not match.")
     options = {opt["id"]: opt for opt in frozen["candidates"]}
     if len(set(ids)) != len(ids) or any(not valid_id(i) or i not in options or options[i]["type"] not in FIELDS for i in ids):
         raise ModelError("Choose distinct frozen option IDs for glazing and insulation.")
@@ -344,7 +346,7 @@ def native_context(study_id, ids):
 
 
 def confirm_variant(study_id, ids, cancel_file=None):
-    """Recheck exactly one nominated screen winner against the already audited 1-min Web baseline."""
+    """Recheck exactly one nominated screen winner against the already audited native Web baseline."""
     start = monotonic()
     check_stop(cancel_file)
     source, frozen, run, sql, idf, weather, solver, options = native_context(study_id, ids)
@@ -353,12 +355,12 @@ def confirm_variant(study_id, ids, cancel_file=None):
     reference = measure(sql.parent, run, frozen)
     result = dict(study_id=study_id, contract_sha256=fingerprint(source/"contract.json"),
                   baseline_sql=fingerprint(sql), baseline_idf=fingerprint(idf), baseline_folder=display_path(sql.parent),
-                  baseline=reference, minutes=1, options=ids)
+                  baseline=reference, minutes=run.audit["interval_minutes"], options=ids)
     if ids:
         root = workspace_path(f"workbench/physics/{study_id}")
         root.mkdir(exist_ok=True, parents=True)
         row = solve(root, run, frozen, solver, weather, idf.read_text(), convert_idf(idf, solver),
-                    [options[i] for i in ids], 1, True, cancel_file)
+                    [options[i] for i in ids], run.audit["interval_minutes"], True, cancel_file)
         result["candidate"] = row
     else:
         row = reference
@@ -402,11 +404,11 @@ def matrix(study_id, ids, minutes=10, workers=4, reuse=False, criteria=None, can
                              initargs=(execute,)) as pool:
         rows = list(pool.map(_apply_cell, combos))
     check_stop(cancel_file)
-    if minutes == 1:
+    if minutes == run.audit["interval_minutes"]:
         reference = measure(sql.parent, run, frozen)
         if any(rows[0][key] != value for key, value in reference.items()):
             raise ModelError("Native rerun did not reproduce the frozen full-resolution reference.")
-    report = dict(**meta, elapsed_s=monotonic()-start, rows=rows, screening_only=minutes != 1,
+    report = dict(**meta, elapsed_s=monotonic()-start, rows=rows, screening_only=minutes != run.audit["interval_minutes"],
                   analyses={"SET": factorial(rows, "SET")})
     if criteria is not None:
         report["analyses"]["air"] = {"ranking": rank_air(rows)}
@@ -429,7 +431,10 @@ def search(study_id, ids, criterion="SET", *, criteria=None, workers=4, reuse=Fa
         raise ModelError("No feasible pair to test.")
     if progress:
         progress(screen, pair)
-    full = matrix(study_id, pair, minutes=1, **kwargs)
+    native_minutes = 1 if report.get("screening_only", True) else 10
+    if native_minutes == 10:
+        kwargs["reuse"] = False
+    full = matrix(study_id, pair, minutes=native_minutes, **kwargs)
     check_stop(cancel_file)
     result = {"criterion": criterion, "pair": pair, **confirmation(screen, full)}
     save_json(screen.parent / "confirmation.json", result)
@@ -444,7 +449,7 @@ if __name__ == "__main__":
     parser.add_argument("--workers", type=int, choices=range(1, 9), default=4)
     parser.add_argument("--criteria", type=argparse.FileType("r"), help="Frozen threshold, basis and optional quotes JSON")
     parser.add_argument("--confirm", nargs="?", const="SET", choices=["SET", "air"],
-                        help="Re-solve the top interaction and both single factors at 1 minute (default SET)")
+                        help="Re-solve the top interaction and both single factors at the baseline timestep (default SET)")
     parser.add_argument("--reuse", action="store_true", help="Reuse verified raw files and recompute metrics")
     args = parser.parse_args()
     confirm = vars(args).pop("confirm")

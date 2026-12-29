@@ -462,6 +462,22 @@ class ResearchPipeline(TestCase):
         self.assertEqual(rank_air([dict(options=["A"], air=dict(maximum_degree_hours=10)),
                                    dict(options=["B"], air=dict(maximum_degree_hours=1, feasible=False))]), [["A"]])
 
+    def test_native_ten_minutes_keeps_weather_and_idf(self):
+        from agent.research import physics_matrix as matrix
+        model = {"Timestep": {"": {"number_of_timesteps_per_hour": 6}}}
+        run = SimpleNamespace(audit={"interval_minutes": 10})
+        idf = self.root / "base.idf"
+        idf.write_text("Timestep,6;")
+        weather = self.root / "native.epw"
+        def prepare(minutes):
+            return matrix.prepare_solver(self.root, self.root, run, {}, None, weather, idf, minutes, False, None)
+        with patch.object(matrix, "convert_idf", return_value=model), patch.object(matrix, "aggregate_weather") as agg:
+            self.assertIn(weather, prepare(10).args)
+            agg.assert_not_called()
+            self.assertEqual(matrix.build(idf.read_text(), model, [], 10), (idf.read_text(), model))
+            with self.assertRaises(ModelError):
+                prepare(1)
+
     def test_wrong_fidelity_or_trim_is_rejected(self):
         with self.assertRaises(ModelError):
             compare({"minutes": 10, "trim": True}, {"minutes": 1})

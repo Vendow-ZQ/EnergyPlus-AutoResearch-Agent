@@ -1,350 +1,587 @@
-const $ = id => document.getElementById(id)
-const esc = x => String(x ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))
-const num = (x,n=2) => Number.isFinite(x) ? x.toFixed(n) : "—"
-const option = (v,s,selected=false) => `<option value="${esc(v)}" ${selected?"selected":""}>${esc(s)}</option>`
-const badge = status => `<span class="tag ${esc(status)}">${esc(({planned:"已规划",designed:"待执行",running:"执行中",queued:"排队中",pending:"待执行",settled:"已结算",verified:"已核验",completed:"已完成",cancelled:"已取消",stopping:"停止中",interrupted:"已中断",failed:"失败",budget_exhausted:"预算用完",round_limit:"轮次结束"})[status]||status)}</span>`
-const json = x => `<pre>${esc(JSON.stringify(x,null,2))}</pre>`
-const control = "原状对照"
-const routes = {
-  planner:["研究计划","L3 · Research Planner","确定研究目标与授权范围，由研究者 Agent 提出假设并安排优先级。"],
-  orchestrator:["实验设计","L2 · Experiment Orchestrator","把假设转成实验批次，选择设计工具，锁定首轮方案和后续选点规则。"],
-  executor:["实验执行","L1 · EnergyPlus Executor","Worker 按契约独立求解和核验。每轮结算后，实验设计层再决定下一轮参数。"],
-  memory:["研究记忆","Memory","按研究、批次、轮次、设计与运行追溯预测和实测结果。"]
+import {$,t,lang,toggleLanguage,esc,local,api,option,enhance,when,json,badge,status,stageNames,methods,toolName,metrics,metricName,factorName,optionsLabel} from "./campaign_ui.js"
+import {connect,renderActivity,note} from "./campaign_activity.js"
+import {execution,showCurve,sessionRounds} from "./campaign_results.js"
+import {explorer,loadUsage,selectNode} from "./campaign_usage.js"
+
+const pages=["planner","orchestrator","executor","memory","usage"]
+const icons=["M5 4h14v17H5z M9 2v4h6V2 M9 11h6 M9 15h4","M9 3h6 M10 3v7l-6 9q-1 2 2 2h12q3 0 2-2l-6-9V3 M7 15h10","M3 20h18 M6 15v-4 M12 15V4 M18 15V8","M4 5q4-2 8 0 4-2 8 0v15q-4-2-8 0-4-2-8 0z M12 5v15","M12 3a9 9 0 1 0 .01 0 M12 7v6l4 2"]
+const defaultGoal=()=>t("提高断电期间的热韧性，识别关键改造措施及其协同作用。","Improve thermal resilience during outages and identify effective retrofits and interactions.")
+let route,options,inventory=[],env,study,current,records=[],sessions=[],old,draft,config,targets
+let pending=false,loading=false,batchId="",poll,version=0,targetVersion=0,error=""
+let pollFailures=0,pollError=""
+let reading="",objective="",returnTo="planner"
+const active=()=>["running","queued","stopping","paused","planning","designing"].includes(current?.status)
+const defaultName=()=>t("住宅热韧性改造措施","Residential thermal resilience retrofits ")+new Date().toLocaleDateString("sv-SE").replaceAll("-","")
+const selectedBatch=()=>current?.batches?.find(b=>b.id===batchId)||current?.batches?.[0]
+const busy=()=>pending||loading
+const endpoint=id=>"/api/batches/"+encodeURIComponent(id)+"/campaigns"
+const getRoute=()=>pages.includes(location.hash.slice(1))?location.hash.slice(1):"planner"
+const model=()=>options.models.find(m=>m.id===draft.model)
+const modelFor=e=>options.models.find(m=>m.revision===e?.model&&m.weather_id===e.weather)
+const sameZones=(a,b)=>a?.length===b.length&&a.every(z=>b.includes(z))
+const matches=e=>e&&e.model===model()?.revision&&e.weather===draft.weather&&e.date===draft.date&&
+  +e.hour===+draft.hour&&e.duration===draft.duration&&sameZones(e.zone_ids||Object.keys(e.zones),draft.zones)
+const matched=()=>matches(env)?env:inventory.find(matches)
+function notice(message=""){
+  error=message
+  if(!message){pollFailures=0;pollError=""}
+  renderNotice()
 }
-const tools = {auto:"自主选择",ablation:"消融对照",lhs:"拉丁超立方",bayes:"贝叶斯优化",beam:"束搜索"}
-const policies = {ablation:"先做配对对照，后续围绕高分方案补充缺失的参数对照。",lhs:"按离散参数分层采样，排除已试点。",bayes:"首轮分层探索，此后用高斯过程的置信上界选点。",beam:"首轮探索，此后围绕已核验的高分方案扩展相邻档位。"}
-const methods = ["window_glazing","roof_insulation"]
-let env, records=[], current, options, sessions=[], study, old, route, draft, config, pending=false, timer
-let version=0
-const active=()=>["running","queued","stopping"].includes(current?.status)
-const endpoint=()=>`/api/batches/${encodeURIComponent(study)}/campaigns`
-function notice(text="",kind="error"){
-  $("notice").textContent=text
-  $("notice").className=kind
-  $("notice").hidden=!text
-}
-async function get(path, payload){
-  const res=await fetch(path,payload?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)}:{})
-  const data=await res.json()
-  if(!res.ok) throw new Error(data.error || "请求失败")
-  return data
-}
-const when=s=>new Date(s).toLocaleString("zh-CN",{month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",hour12:false})
-const empty=(text,href,label)=>`<section class="panel placeholder"><p>${esc(text)}</p><a class="btn" href="#${href}">${label} →</a></section>`
-const fname=k=>env.measures.find(m=>m.type===k)?.labels[0]||k
-const labels=ids=>ids.length?ids.map(i=>esc(current?.options[i]?.label||i)).join(" ＋ "):control
-const metrics=rows=>`<div class="overflow"><table><thead><tr>${["热区","超限度时","超限时长","峰值","首次超限","恢复时间","综合分"].map(s=>`<th>${s}</th>`).join("")}</tr></thead><tbody>${Object.entries(rows).map(([key,o])=>{
-  const s=o.SET||o
-  return `<tr><td title="${esc(key)}">${esc(key.replace(/^TZ_F\d+_/,""))}</td><td>${num(s.degree_hours_c_h,1)} °C·h</td><td>${num(s.exceedance_duration_h,1)} h</td><td>${num(s.peak_index_c,1)} °C</td><td>${s.time_to_first_exceedance_h==null?"未超限":num(s.time_to_first_exceedance_h,1)+" h"}</td><td>${s.recovery_time_h==null?"未恢复":num(s.recovery_time_h,1)+" h"}</td><td>${num(s.score)}</td></tr>`
-}).join("")}</tbody></table></div>`
-function modelPanel(){
-  const g=env.geometry
-  return `<section class="panel"><div class="row"><div><h2>${esc(env.title)}</h2><p class="context">${esc(env.date)} ${esc(env.hour)} 时断电 · ${env.duration} 小时 · ${Object.keys(env.zones).length} 个评价热区</p></div>
-  <div class="score"><small>SET 基准分</small><strong>${num(env.score)}</strong><small>/ 100</small></div></div>
-  ${metrics(env.zones)}
-  <details><summary>查看基准输入与评价口径</summary><p>整栋改造，分热区评价。1 分钟求解，10 分钟计算 SET，阈值 30 °C，综合分越高越好。</p><p>${esc(env.model)} · ${esc(g.thermal_zones)} 个热区 · ${esc(g.spaces)} 个空间</p><p>天气 ${esc(env.weather)}</p>${json(g)}</details></section>`
-}
-function measures(){
-  const read=Boolean(current)
-  const allowed=read?current.request.grants:draft.grants
-  return `<section class="panel"><div class="row"><h2>改造措施授权 <span class="badge" id="granted">已选 ${allowed.length} 类</span></h2>
-    ${read?"":`<div class="actions"><button class="link" data-act="all">全选可用</button><button class="link" data-act="none">清空</button></div>`}</div>
-    <div class="measures">${env.measures.map(m=>`<label title="${esc(m.reason||m.caution||m.labels[0])}" class="measure ${m.enabled?"":"unavailable"}"><input type="checkbox" name="grant" value="${esc(m.type)}" ${allowed.includes(m.type)?"checked":""} ${read||!m.enabled?"disabled":""}><span><strong>${esc(m.labels[0])}</strong><small>${m.enabled?m.option_ids.length+" 档 · "+(methods.includes(m.type)?"可组合":"单项 1 min"):"当前不可用"}</small></span></label>`).join("")}</div>
-    <details><summary>措施适用条件与限制</summary>${env.measures.filter(m=>m.reason||m.caution).map(m=>`<p><b>${esc(m.labels[0])}</b>　${esc(m.reason||m.caution)}</p>`).join("")}</details></section>`
-}
-function researchForm(){
-  return `<section class="panel hero"><div class="row"><h2>研究委托</h2><span class="badge">Planner</span></div>
-  <div class="form"><label>研究目标<textarea id="goal" rows="4" maxlength="750">${esc(draft.goal)}</textarea></label>
-  <label>推理模型<select id="llm">${options.planners.map((m,i)=>option(i,m.model+" · "+m.profile,i===draft.llm)).join("")}${option(-1,"本地固定规则 · 不调用模型",draft.llm===-1)}</select></label>
-  <label class="check"><input type="checkbox" id="remember" ${draft.use_memory?"checked":""}>参考同基准下已完成的研究记忆</label>
-  <div class="note">读取 EP 模型摘要、五项 SET 指标和授权措施，生成有优先级的假设、预期结果与否证条件。计划自动写入研究记忆。</div>
-  <div><button data-act="plan" class="primary wide" ${draft.grants.length&&draft.goal.trim()?"":"disabled"}>生成研究计划　→</button>
-  <p class="caption top" id="disclosure">${disclosure()}</p></div></div></section>`
-}
-const disclosure=()=>draft.llm===-1?"固定规则用于校验流程，不使用 LLM。":"生成计划和设计时，会将必要的研究摘要发送到所选模型服务。此步不启动仿真。"
-function agendaPanel(){
-  const a=current.agenda
-  return `<section class="panel hero"><div class="row"><h2>研究假设</h2><span class="tag">${esc(current.request.model)}</span></div>
-  <p><b>${esc(a.objective)}</b></p><p class="muted">${esc(a.priority_reason)}</p>
-  ${a.hypotheses.map((h,i)=>`<details ${i===0?"open":""}><summary>H${i+1}　${esc(h.statement)}</summary>
-  <p>${h.factors.map(f=>`<span class="tag">${esc(fname(f))}</span>`).join(" ")}</p>
-  <p>${esc(h.rationale)}</p><p><b>预期结果　</b>${esc(h.expected)}</p><p><b>否证条件　</b>${esc(h.falsifier)}</p></details>`).join("")}
-  <div class="note top"><p><b>局限　</b>${esc(a.limitations)}</p><p><b>下一步　</b>${esc(a.next_step)}</p></div>
-  <p class="caption top">已保存 · 参考 ${current.history.length} 份可比研究记忆</p>
-  ${route==="planner"?'<a class="btn primary wide top" href="#orchestrator">进入实验设计　→</a>':""}</section>`
-}
-function planner(){
-  return `<div class="layout"><div class="stack">${modelPanel()}${measures()}</div>${current?agendaPanel():researchForm()}</div>`
-}
-function limitField(id,label,min,max){
-  return `<label>${label}<input min="${min}" max="${max}" type="number" value="${config[id]}" data-limit="${id}"></label>`
-}
-function designer(){
-  return `<section class="panel"><div class="row"><h2>设计约束</h2><span class="badge">Orchestrator</span></div>
-  <form class="form" id="limits"><div class="grid2"><label>实验设计工具<select data-limit="method">${Object.entries(tools).map(([k,v])=>option(k,v,k===config.method)).join("")}</select></label>
-  <label>仿真步长<select data-limit="minutes">${option(1,"1 分钟 · 全部可用单项",config.minutes===1)}${option(10,"10 分钟 · 仅窗与屋面",config.minutes===10)}</select></label></div>
-  <div class="grid3">${limitField("batches","实验批次",1,12)}${limitField("rounds","每批轮次上限",1,12)}${limitField("width","每轮方案上限",2,16)}
-  ${limitField("parallel","并行批次上限",1,8)}${limitField("workers","Worker 总上限",1,8)}${limitField("seed","采样种子",0,2147483647)}</div>
-  <div class="note" id="estimate">${estimate()}</div><div class="stack">${Object.entries(policies).map(([k,v])=>`<p><b>${tools[k]}　</b><span class="muted">${v}</span></p>`).join("")}</div>
-  <button class="primary">生成实验契约　→</button><p class="caption">沿用研究计划选定的模型。生成后锁定工具、预算与首轮方案，前往执行页确认后才启动仿真。</p></form></section>`
-}
-function estimate(){
-  let {batches,rounds,width,parallel,workers}=config
-  return `最多 ${batches*rounds*width} 次独立求解，含各批原状对照。每批最多同时运行 ${parallel?Math.min(width,Math.floor(workers/parallel)):0} 个 Worker，空间用尽或出现未核验项时提前结束。`
-}
-function contract(b){
-  const s=b.spec,l={...current.limits,rounds:b.rounds_limit||current.limits.rounds,width:b.width||current.limits.width}
-  return `<section class="panel"><div class="row"><h2>${b.id} · H${s.hypothesis}　${tools[s.tool]}</h2><span class="tag">≤ ${b.budget} 次求解</span></div>
-  <p><b>${esc(s.purpose)}</b></p><p>预期　${esc(s.expected)}</p>
-  <p class="caption">${s.factors.map(k=>esc(fname(k))).join(" × ")} · 种子 ${b.seed} · ${l.minutes} min</p>
-  <h3 class="top">第 1 轮 · 已锁定</h3>${b.preview.map((ids,i)=>`<div class="strip"><span class="step">D${String(i+1).padStart(2,"0")}</span><span>${labels(ids)}</span><small>SET</small></div>`).join("")}
-  ${l.rounds>1?`<p class="note top">后续至第 ${l.rounds} 轮　${policies[s.tool]}每轮最多 ${l.width} 项，读取上轮核验回执后才生成下一份契约。</p>`:""}
-  <details><summary>查看契约参数和候选编号</summary>${json({batch:b.id,scope:current.digest,tool:s.tool,seed:b.seed,limits:l,rows:b.preview,options:Object.fromEntries(Object.entries(current.options).filter(([,o])=>s.factors.includes(o.factor)))})}</details></section>`
-}
-function orchestrator(){
-  if(!current)return empty("还没有研究计划。先授权可用措施，生成要检验的假设。","planner","研究计划")
-  return `<div class="layout reverse">${agendaPanel()}<div class="stack">${current.batches?`<div class="panel row"><strong>${current.batches.length} 批 · 每批最多 ${current.limits.rounds} 轮 · ${current.limits.parallel} 批并行</strong><a class="btn primary" href="#executor">查看执行　→</a></div>${current.batches.map(contract).join("")}`:designer()}</div></div>`
-}
-function roundBlock(r,mem){
-  return `<div class="timeline"><h3>Round ${r.number}　<span class="muted">${esc(tools[r.method]||r.method)} · ${r.settled?"已结算":"执行中"}</span></h3>
-  ${r.rejection?`<p class="error">${esc(r.rejection)}</p>`:""}
-  ${r.tasks.map((t,i)=>`<details><summary class="run"><span class="step">${mem?"Design ":""}${esc(t.design||"D"+(i+1))}<small>Run ${esc(t.id)}</small></span><span>${labels(t.options)}</span>${badge(t.status)}<strong>${t.set_score!=null?num(t.set_score,4)+" 分":"—"}</strong></summary>
-  <p><b>Run ${esc(t.id)}</b>　${t.elapsed?num(t.elapsed,1)+" s":""}</p>
-  ${t.error?`<p class="error">${esc(t.error)}</p>`:""}
-  ${t.metrics?metrics(t.metrics):""}${t.audit?`<p class="caption">步长 ${t.audit.interval_minutes} min · ${t.audit.outage_intervals} 个断电时步 · 制冷代理核验 ${t.audit.audited_cooling_proxy_zones} 个热区</p>`:""}
-  ${mem?json(t):`<p class="caption">${esc(t.artifact)}</p>`}</details>`).join("")}
-  ${old&&r.interaction!=null?`<p class="note top">同轮评分交互量 ${num(r.interaction,4)} 分，按 AB − A − B ＋ 原状计算。</p>`:""}</div>`
-}
-function contrastSummary(b){
-  if(!b.contrasts?.length)return ""
-  const matched=b.contrasts.filter(x=>!x.missing.length)
-  return `<details open><summary>交互证据 · ${matched.length} / ${b.contrasts.length} 个组合对照齐全</summary>
-    <p class="muted">仅在同一批次、相同参数下计算 AB − A − B ＋ 原状。缺项时保留为待验证假设。</p>
-    ${b.contrasts.map(x=>`<p><b>${esc(x.run)}</b>　${x.missing.length?`缺少对照　${x.missing.map(labels).join("、")}`:`评分交互量 ${num(x.interaction,4)} 分　<small>对照 ${esc(x.controls.join("、"))}</small>`}</p>`).join("")}</details>`
-}
-function results(b,mem=false){
-  const done=b.rounds.flatMap(r=>r.tasks)
-  return `<section class="panel"><div class="row"><h2>Batch ${esc(b.id)} · H${b.spec.hypothesis} · ${esc(tools[b.spec.tool])}</h2>${badge(b.status)}</div>
-  <p>${esc(b.spec.purpose)}</p><p class="muted">预期　${esc(b.spec.expected)}</p>
-  <p class="caption top">${done.filter(r=>r.status==="verified").length} 项已核验 · ${done.filter(r=>r.status==="failed").length} 项失败 · 预算 ${b.budget} 项</p>
-  ${b.rounds.length?b.rounds.map(r=>roundBlock(r,mem)).join(""):`<h3 class="top">首轮待派发</h3>${b.preview.map((ids,i)=>`<div class="strip"><span>D${String(i+1).padStart(2,"0")}</span><span>${labels(ids)}</span><span>—</span></div>`).join("")}`}
-  ${contrastSummary(b)}${mem?`<details><summary>Batch 契约与来源</summary>${json({session:b.session,seed:b.seed,spec:b.spec,preview:b.preview})}</details>`:""}</section>`
-}
-function executor(){
-  if(!current?.batches)return empty("暂无可执行的实验契约。","orchestrator","实验设计")
-  const l=current.limits
-  const tasks=current.batches.flatMap(b=>b.rounds.flatMap(r=>r.tasks))
-  return `<div class="stack"><section class="panel hero"><div class="row"><h2>${esc(current.request.goal)}　${badge(current.status)}</h2>
-  ${current.status==="designed"?'<button data-act="execute" class="primary">启动真实仿真　→</button>':active()?'<button data-act="stop">停止执行</button>':'<a class="btn" href="#memory">查看研究记忆 →</a>'}</div>
-  <div class="grid3">${[["已核验 / 求解预算",tasks.filter(t=>t.status==="verified").length+" / "+current.batches.reduce((n,b)=>n+b.budget,0)],["批次并发上限",l.parallel],["Worker 总上限",l.workers]].map(([k,v])=>`<div class="data"><small>${k}</small><b class="kpi">${v}</b></div>`).join("")}</div>
-  <p class="caption top">EnergyPlus · ${l.minutes} 分钟步长 · ${l.batches} 批 · 每批最多 ${l.rounds} 轮 · 不复用方案缓存</p>${current.error?`<p class="error">${esc(current.error)}</p>`:""}</section>
-  ${current.batches.map(b=>results(b)).join("")}</div>`
-}
-function memory(){
-  return `<div class="layout reverse"><section class="panel"><h2>Campaign · 研究记录</h2><p class="caption">当前基准下的研究计划和证据</p>
-  ${records.map(r=>`<button class="card memory-row top ${current?.id===r.id&&!old?"selected":""}" data-pick="${r.id}">${esc(r.goal)}<br><small>${when(r.created)}　${r.id.slice(0,8)}</small>　${badge(r.status)}</button>`).join("")||'<p class="muted top">暂无研究记录</p>'}
-  <details ${records.length?"":"open"}><summary>独立实验会话 · ${sessions.length}</summary><p class="caption">保留旧账本原有层级，未标为研究假设。</p>${sessions.map(s=>`<button class="card memory-row top ${s.id===old?.current?.id?"selected":""}" data-session="${s.id}">${esc(s.goal||"历史会话")}<br><small>${when(s.created)}　${s.id.slice(0,8)}</small></button>`).join("")}</details>
-  <a class="btn wide top" href="/classic#single">单项实验与历史笔记 ↗</a></section>
-  <div class="stack">${old?`<section class="panel"><h2>${esc(old.current?.goal||"独立实验")}</h2><p class="muted">${esc(old.current?.id)}</p><p>${esc(old.error)}</p>${old.rounds.map(r=>roundBlock(r,true)).join("")}</section>`:
-    current?`<section class="panel hero"><div class="row"><h2>Campaign · ${current.id.slice(0,8)}</h2>${badge(current.status)}</div>
-    <h3>${esc(current.request.goal)}</h3><p>${esc(current.agenda.next_step)}</p><p class="caption">${current.request.grants.map(k=>esc(fname(k))).join(" · ")}</p>
-    <details><summary>研究假设、记忆来源和模型调用</summary>${current.agenda.hypotheses.map((h,i)=>`<div class="card top"><h3>H${i+1}　${esc(h.statement)}</h3><p>预期　${esc(h.expected)}</p><p>否证条件　${esc(h.falsifier)}</p></div>`).join("")}<p class="caption top">参考 ${current.history.length} 份研究记录 · ${esc(current.request.model)}</p>${json({sources:current.history.map(r=>r.campaign),planner:current.planner_usage,designer:current.designer_usage})}</details>
-    <button data-act="follow" class="top">沿用授权，规划下一项研究 →</button></section>${(current.batches||[]).map(b=>results(b,true)).join("")}`:empty("选择已有记录或新建研究计划。","planner","开始规划")}</div></div>`
-}
-function paint(){
-  route=Object.hasOwn(routes,location.hash.slice(1))?location.hash.slice(1):"planner"
-  document.querySelectorAll("nav a").forEach(a=>a.hash==="#"+route?a.setAttribute("aria-current","page"):a.removeAttribute("aria-current"))
-  if(!env)return
-  const [title,role,subtitle]=routes[route]
-  document.title=title+" · AutoResearch"
-  $("campaign").innerHTML=option("","新研究",!current)+records.map(r=>option(r.id,when(r.created)+" · "+r.goal,current?.id===r.id)).join("")
-  const open=[...document.querySelectorAll("details[open]")].map(el=>el.querySelector("summary").textContent)
-  $("page").innerHTML=`<div class="row intro"><div><h1>${title}</h1><p class="lead">${subtitle}</p></div><span class="badge">${role}</span></div>`+
-    ({planner,orchestrator,executor,memory})[route]()
-  document.querySelectorAll("details").forEach(el=>{if(open.includes(el.querySelector("summary").textContent))el.open=true})
-  document.querySelectorAll("[data-act],#limits button").forEach(b=>{if(pending)b.disabled=true})
+function renderNotice(){
+  const message=error||pollError
+  $("notice").hidden=!message
+  $("notice").textContent=local(message)
 }
 function go(id){
   if(location.hash==="#"+id)paint()
   else location.hash=id
 }
-function reset(from){
-  const allowed=env.measures.filter(m=>m.enabled).map(m=>m.type)
-  draft={goal:from?.agenda.next_step||"提高断电期间的热韧性，识别关键改造措施及其协同作用。",grants:from?[...from.request.grants]:allowed,
-    llm:from?options.planners.findIndex(m=>m.model===from.request.model&&m.profile===from.request.profile):options.planners.length?0:-1,use_memory:true}
-  config={method:"auto",minutes:draft.grants.some(k=>!methods.includes(k))?1:10,batches:1,rounds:2,width:4,parallel:1,workers:2,seed:42}
+function header(){
+  if(pages.slice(0,3).includes(route))returnTo=route
+  route=getRoute()
+  const title=t(...stageNames[route])
+  document.title=title+" · AutoResearch"
+  $("tabs").setAttribute("aria-label",t("研究工作区","Research workspace"))
+  $("tabs").innerHTML=pages.slice(0,3).map(k=>`<a href="#${k}" ${k===route?'aria-current="page"':""}>${k==="executor"?t("实验执行","Execution"):k==="orchestrator"?t("实验设计","Experiment Design"):t(...stageNames[k])}</a>`).join("")
+  $("language-toggle").setAttribute("aria-pressed",lang()==="en")
+  $("language-toggle").setAttribute("aria-label",t("Switch to English","切换至中文"))
+  for(const page of ["memory","usage"]){
+    const link=$(page+"-link")
+    link.textContent=t(...stageNames[page])
+    if(route===page)link.setAttribute("aria-current","page")
+    else link.removeAttribute("aria-current")
+  }
+  $("stage-title").textContent=title
+  $("stage-icon").innerHTML=`<path d="${icons[pages.indexOf(route)]}"/>`
+  $("live-title").textContent=t("实验实况","Live Activity")
+  $("jump-activity").textContent=t("跳到最新","Jump to latest")+" ↓"
+  $("workspace").classList.toggle("memory-view",route==="memory"||route==="usage")
+  renderNotice()
+}
+function labelFor(r,grouped=false){
+  const family=records.filter(x=>x.family===r.family).reverse()
+  const number=family.findIndex(x=>x.id===r.id)+1
+  let name=r.name
+  if(records.some(x=>x.name===r.name&&x.family!==r.family))name+=" · "+new Date(family[0].created).toLocaleTimeString(lang(),{hour12:false})
+  if(!grouped&&family.length>1)name+=" · v"+number
+  if(!grouped&&r.kind==="replay")name+=" · "+t("重跑","Rerun")+" "+r.source_batch+(r.source_round?" R"+r.source_round:"")
+  return name
+}
+function toolbar(){
+  const disabled=busy()?"disabled":""
+  const section=$("toolbar")
+  section.className="tools-"+route
+  const back=`<a class="button-link" href="#${returnTo}">← ${t("返回","Back")}</a>`
+  const planning=route==="planner",designing=route==="orchestrator",executing=route==="executor"
+  const groups=new Map()
+  for(const r of records){
+    if(executing&&!r.has_design||designing&&(!r.has_plan||r.kind==="replay"))continue
+    const key=executing?r.id:designing?r.plan_id||r.id:r.family
+    if(!groups.has(key)||r.id===current?.id)groups.set(key,r)
+  }
+  const list=[...groups.values()]
+  const label=executing?t("实验设计","Experiment design"):designing?t("研究计划","Research plan"):t("研究","Research")
+  const selected=list.find(r=>r.id===current?.id) || (utility()?list[0]:undefined)
+  const prompt=planning?t("新研究","New research"):t("选择","Select ")+label
+  section.innerHTML=`<label>${label}<select id="campaign" ${disabled||(!list.length?"disabled":"")}>
+    ${!selected?option("",prompt,true):""}
+    ${list.map(r=>option(r.id,labelFor(r,planning||route==="memory")+" · "+status(r.status),r===selected)).join("")}</select></label>
+    ${planning?`<button id="new" class="primary" ${disabled}>${t("＋ 新研究","+ New research")}</button>`:""}
+    ${executing?`<label>${t("实验批次","Batch")}<select id="batch" ${disabled||(!selected?"disabled":"")}>
+      ${current?.batches?.map(b=>option(b.id,b.id+" · "+status(b.status)+" · "+b.spec.purpose,b===selectedBatch())).join("")||option("",t("选择批次","Select batch"))}</select></label>`:""}
+    ${utility()?`<div class="actions"><button data-act="refresh">${t("刷新","Refresh")}</button>${back}</div>`:""}`
+  enhance(section)
+}
+function controls(phase){
+  const plan=phase==="planner",done=!!(plan?current?.agenda:current?.kind!=="replay"&&current?.batches)
+  const running=active()&&current.phase===(plan?"planning":"designing")
+  const paused=running&&current.status==="paused"
+  const label=plan?t("研究计划","research plan"):t("实验设计","experiment design")
+  const verb=paused?t("继续","Resume "):running?t("暂停","Pause "):done?t("重做","Redo "):t("开始","Start ")
+  const act=running?(paused?"resume":"pause"):(plan?"plan":"design")
+  const viewing=reading===phase
+  const action=running?`type="button" data-act="${act}"`:`type="submit" form="${plan?"plan-form":"limits"}"`
+  return `<div class="stage-actions">
+    <button class="primary" id="${act}-action" ${action} ${busy()||active()&&!running||(!plan&&(!current?.agenda||current.kind==="replay"))?"disabled":""}>${verb+label}</button>
+    <button type="button" data-act="view" aria-expanded="${viewing}" ${done?"":"disabled"}>${(viewing?t("收起","Hide "):t("查看","View "))+label}</button>
+  </div>`
+}
+function availableMeasures(){
+  if(matches(env)&&env.measures.length)return env.measures.filter(m=>m.enabled)
+  const scenario={scenario:"outage",outage_date:draft.date,start_hour:Number(draft.hour),outage_hours:draft.duration}
+  return (targets?.capabilities||[]).filter(m=>m.enabled&&targets.options.some(o=>o.type===m.type&&o.scope==="whole_building"&&
+    Object.entries(o.required||{}).every(([k,v])=>scenario[k]===v)))
+}
+const check=(name,value,label,checked)=>`<label><input type="checkbox" name="${name}" value="${esc(value)}" ${checked?"checked":""}><span>${esc(label)}</span></label>`
+const field=(id,label,content)=>`<label>${label}<select id="${id}" required>${content}</select></label>`
+const selectAll=(act,label)=>`<button type="button" class="link" data-act="${act}">${label}</button>`
+function dormRooms(){
+  const zones=targets?.zones||[],names=new Set(zones)
+  return zones.filter(z=>{
+    if(model()?.model_id==="taoyuan_11a_b_l0")return /^TZ_F\d+_B\d+$/.test(z)
+    const m=z.match(/^(TZ_F\d+)_R(\d+)$/)
+    return model()?.model_id==="liyuan_2_tower"&&m&&names.has(m[1]+"_Bath"+m[2])
+  })
+}
+function planForm(){
+  const zones=targets?[...targets.zones].sort((a,b)=>Number(draft.zones.includes(b))-Number(draft.zones.includes(a))):[]
+  return `<form id="plan-form"><fieldset ${busy()?"disabled":""}>
+    <label>${t("研究名称","Research name")}<input id="name" required maxlength="96" value="${esc(draft.name??defaultName())}"></label>
+    <label class="goal">${t("研究目标","Research objective")}<textarea id="goal" maxlength="750" rows="3" required>${esc(draft.goal??defaultGoal())}</textarea></label>
+    <section><div class="row"><h3>${t("可选措施","Retrofit measures")}</h3><div class="actions">${selectAll("all",t("全选","Select all"))}${selectAll("none",t("清空","Clear"))}</div></div>
+    <div id="measures" class="choices"></div></section>
+    <div class="split">
+    ${field("model",t("建筑模型","Building model"),options.models.map(m=>option(m.id,local(m.title),draft.model===m.id)).join(""))}
+    ${field("weather",t("天气文件","Weather file"),option(draft.weather,draft.weather.split("/").at(-1),true))}
+    </div>
+    <section><div class="row"><h3>${t("评价热区","Evaluation zones")} <span id="selected"></span></h3>
+    <div class="actions">${selectAll("zones-all",t("全选","Select all"))}${dormRooms().length?selectAll("zones-dorm",t("全部宿舍","All dorms")):""}${selectAll("zones-none",t("清空","Clear"))}</div></div>
+    <input id="filter" type="search" value="${esc(draft.filter)}" placeholder="${t("搜索热区","Search zones")}" aria-label="${t("搜索热区","Search zones")}">
+    <div id="zones" class="zone-options">${targets?zones.map(z=>check("zone",z,z,draft.zones.includes(z))).join(""):`<span class="muted">${error?t("无法加载热区","Zones unavailable"):t("正在读取热区…","Loading zones…")}</span>`}</div></section>
+    <div class="scenario">
+    ${field("duration",t("断电情景","Outage scenario"),[24,48,72,168].map(h=>option(h,t("断电 "+h+" 小时",h+" h outage"),draft.duration===h)).join(""))}
+    <label>${t("断电日期","Outage date")}<input type="date" id="date" required value="${esc(draft.date)}"></label>
+    ${field("hour",t("开始时间","Start time"),["00","12"].map(h=>option(h,h+":00",draft.hour===h)).join(""))}</div>
+    <section><h3>${t("评价指标","Evaluation metrics")} · SET</h3>
+    <div class="choices">${Object.keys(metrics).map(k=>check("metric",k,metricName(k),draft.metrics.includes(k))).join("")}</div></section>
+    ${field("llm",t("LLM 模型","LLM model"),options.planners.map((m,i)=>option(i,m.model+" · "+m.profile,i===draft.llm)).join("")+option(-1,t("本地固定规则","Local rules"),draft.llm===-1))}
+    </fieldset></form>${controls("planner")}`
+}
+function filterZones(){
+  for(const label of $("zones").querySelectorAll("label"))label.hidden=!label.textContent.toLowerCase().includes(draft.filter.toLowerCase())
+}
+function formState(changed=true){
+  if(!$("zones"))return
+  $("selected").textContent=draft.zones.length||t("请选择热区","Select zones")
+  if(changed){
+    const available=availableMeasures()
+    if(!draft.custom)draft.grants=available.map(m=>m.type)
+    else draft.grants=draft.grants.filter(k=>available.some(m=>m.type===k))
+    $("measures").innerHTML=available.map(m=>check("grant",m.type,factorName(m),draft.grants.includes(m.type))).join("")||
+      (targets?t("当前工况无可用措施","No measures available"):"")
+  }
+  const btn=$("plan-action")
+  btn.disabled=busy()||!targets||!draft.zones.length||!draft.metrics.length||!draft.grants.length||!$("goal").value.trim()
+  btn.disabled ||= !$("name").value.trim()
+  $("stage-status").innerHTML=badge("ready")
+}
+function agenda(item){
+  const a=item.agenda
+  return `${a.objective===item.request.goal&&item.request.goal===objective?"":`<h3>${esc(a.objective)}</h3>`}<p>${esc(a.priority_reason)}</p>
+    ${a.hypotheses.map((h,i)=>`<details ${!i?"open":""}><summary>H${i+1} · ${esc(h.statement)}</summary>
+      <p>${esc(h.rationale)}</p><p><strong>${t("预期结果","Expected outcome")}</strong> · ${esc(h.expected)}</p>
+      <p><strong>${t("否证条件","Falsifier")}</strong> · ${esc(h.falsifier)}</p></details>`).join("")}
+    <p>${esc(a.limitations)}</p><p>${esc(a.next_step)}</p>`
+}
+function planner(){
+  if(!current)return planForm()
+  const {request:r,baseline:b}=current
+  return `<form id="plan-form"><fieldset ${busy()||active()?"disabled":""}>
+    <label class="goal">${t("研究目标","Research objective")}<textarea id="objective" maxlength="750" rows="3" required>${esc(objective)}</textarea></label>
+    ${b?`<div><h3>${esc(local(b.title))} · ${b.date} ${b.hour}:00 · ${b.duration} h</h3>
+    <p class="muted">${esc(Object.keys(b.zones).join(", "))}</p>
+    <p>${(r.report_metrics||Object.keys(metrics)).map(metricName).join(" · ")}</p>
+    <p>${esc(b.measures.filter(m=>r.grants.includes(m.type)).map(factorName).join(" · "))}</p></div>`:""}
+    <p class="muted">${esc(r.profile==="local"&&r.model==="reference"?t("本地固定规则","Local rules"):r.model)}</p></fieldset></form>
+    ${current.phase==="planning"&&current.error?`<p class="error">${esc(local(current.error))}</p>`:""}
+    ${reading==="planner"&&current.agenda?`<section class="report-section" id="report">${agenda(current)}
+      <a class="button-link" href="#orchestrator">${t("进入实验设计","Experiment design")} →</a></section>`:""}
+    ${controls("planner")}`
+}
+function limit(id,label,min,max){
+  return `<label>${label}<input type="number" min="${min}" max="${max}" required data-limit="${id}" value="${esc(config[id])}"></label>`
+}
+function designer(){
+  return `<form id="limits"><fieldset ${busy()||active()?"disabled":""}><div class="split">
+    <label>${t("设计方法","Method")}<select data-limit="method">${Object.keys(methods).map(k=>option(k,toolName(k),k===config.method)).join("")}</select></label>
+    <label>${t("仿真步长","Timestep")}<select data-limit="minutes">${option(10,t("10 分钟","10 minutes"),true)}</select></label></div>
+    <div class="scenario">${limit("batches",t("实验批次","Batches"),1,12)}${limit("rounds",t("每批轮次上限","Rounds per batch"),1,12)}${limit("width",t("每轮方案上限","Runs per round"),2,16)}
+    ${limit("parallel",t("并行批次","Parallel batches"),1,8)}${limit("workers",t("并发上限","Workers"),1,8)}${limit("seed",t("采样种子","Seed"),0,2147483647)}</div>
+    <span id="estimate"></span></fieldset></form>`
+}
+function estimate(){
+  if(!$("estimate"))return
+  const parallel=$("limits").querySelector('[data-limit=parallel]')
+  parallel.max=Math.max(1,Math.min(config.batches,config.workers))
+  $("estimate").textContent=t("最多 "+config.batches*config.rounds*config.width+" 个方案位（含原状）","Up to "+config.batches*config.rounds*config.width+" rows including controls")
+}
+function contract(b){
+  const {spec:s}=b
+  return `<section class="report-section"><h3>${b.id} · H${s.hypothesis} · ${toolName(s.tool)}</h3>
+  <p>${esc(s.purpose)}</p><p>${t("预期","Expected")} · ${esc(s.expected)}</p>
+  <p class="muted">${b.budget} ${t("个方案位","rows")} · ${current.limits.minutes} min${b.control_ref?t(" · 原状复用已核验基准"," · Uses verified baseline"):""}</p>
+  <h4>${t("首轮方案","First round")}</h4>${b.preview.map((ids,i)=>`<p>D${String(i+1).padStart(2,"0")} · ${esc(optionsLabel(current,ids))}</p>`).join("")}
+  <details><summary>${t("契约参数","Contract")}</summary>${json({seed:b.seed,limits:current.limits,spec:s,rows:b.preview,options:Object.fromEntries(Object.entries(current.options).filter(([,o])=>s.factors.includes(o.factor)))})}</details></section>`
+}
+function empty(key){
+  const label=key==="planner"?t("制定研究计划","Create research plan"):t("设计实验","Design experiments")
+  return `<div class="quiet"><a class="button-link" href="#${key}">${label} →</a></div>`
+}
+function design(){
+  if(!current?.agenda||current.kind==="replay")return empty("planner")+controls("orchestrator")
+  return `<h3>${esc(current.request.goal)}</h3>
+    <details><summary>${t("研究假设","Research hypotheses")} · ${current.agenda.hypotheses.length}</summary>${agenda(current)}</details>
+    ${designer()}
+    ${current.phase==="designing"&&current.error?`<p class="error">${esc(local(current.error))}</p>`:""}
+    ${reading==="orchestrator"&&current.batches?`<div id="report">${current.batches.map(contract).join("")}</div>
+      <a class="button-link" href="#executor">${t("进入实验执行","Go to execution")} →</a>`:""}
+    ${controls("orchestrator")}`
+}
+const utility=()=>route==="usage"||route==="memory"
+function familyId(){return current?.family||records[0]?.family}
+function insights(){
+  const independent=route==="memory"&&sessions.length?`<details><summary>${t("独立实验","Independent sessions")} · ${sessions.length}</summary>
+    ${sessions.map(s=>`<button class="memory-row" data-session="${esc(s.id)}">${esc(s.goal||s.id)} · ${when(s.created)}</button>`).join("")}
+    ${old?sessionRounds(old):""}</details>`:""
+  return explorer(route,familyId(),agenda)+independent
+}
+
+function paint(keep=false){
+  header()
+  if(!draft)return
+  toolbar()
+  const page=$("page")
+  const expanded=keep?[...page.querySelectorAll("details")].map(d=>d.open):[]
+  const treeScroll=page.querySelector(".research-tree")?.scrollTop||0
+  const zoneScroll=$("zones")?.scrollTop||0
+  $("stage-status").innerHTML=current&&!utility()?badge(current.status):""
+  page.innerHTML=route==="planner"?planner():route==="orchestrator"?design():
+    route==="executor"?(current?.batches?execution(current,active(),selectedBatch()):empty(current?.agenda?"orchestrator":"planner")):insights()
+  page.querySelectorAll("details").forEach((d,i)=>{if(i<expanded.length)d.open=expanded[i]})
+  enhance(page)
+  const tree=page.querySelector(".research-tree")
+  const activeRow=tree?.querySelector(".selected")
+  if(tree && keep)tree.scrollTop=treeScroll
+  else if(activeRow){
+    const row=activeRow.getBoundingClientRect(), box=tree.getBoundingClientRect()
+    tree.scrollTop=Math.max(0,row.bottom-box.bottom+8)
+  }
+  if($("zones")){
+    filterZones()
+    $("zones").scrollTop=zoneScroll
+    formState()
+  }
+  if(busy())page.querySelectorAll("[data-act], [data-pick], [data-session]").forEach(b=>b.disabled=true)
+  estimate()
+  showCurve()
+}
+function limits(){
+  config={method:"auto",minutes:10,batches:1,rounds:2,width:4,parallel:1,workers:2,seed:42}
+}
+function defaultDate(weather){
+  const w=options.weather.find(w=>w.id===weather)
+  if(!w?.start||w.start<="2026-07-26"&&w.end>="2026-08-13")return "2026-08-09"
+  return new Date(Date.parse(w.start)+14*86400000).toISOString().slice(0,10)
+}
+function reset(){
+  const selected=modelFor(env)
+  const base=selected?env:null
+  const m=selected||options.models[0]
+  const preferred=options.planners.findIndex(m=>/deepseek/i.test(m.model))
+  draft={model:m.id,weather:m.weather_id,zones:Object.keys(base?.zones||{}),filter:"",
+    duration:base?.duration||24,date:base?.date||defaultDate(m.weather_id),hour:String(base?.hour??"00").padStart(2,"0"),
+    goal:null,metrics:Object.keys(metrics),custom:false,grants:[],
+    llm:preferred>=0?preferred:options.planners.length?0:-1}
   old=null
+  limits()
+}
+const cache=new Map()
+async function loadTargets(){
+  const stamp=++targetVersion
+  const {model_id,revision,id}=model()
+  const cached=cache.get(id)
+  targets=cached
+  paint()
+  try{
+    const result=cached||await api("/api/targets?"+new URLSearchParams({model_id,revision}))
+    cache.set(id,result)
+    if(stamp!==targetVersion)return
+    targets=result
+    if(!current){
+      note("load_model",{text:revision})
+      note("zones",{text:String(targets.zones.length)})
+    }
+    if(!cached&&route==="planner"&&!current)paint()
+  }catch(e){if(stamp===targetVersion){notice(e.message);paint()}}
+}
+function merge(data){
+  records=records.filter(r=>r.study!==study).concat(data.campaigns).sort((a,b)=>b.created.localeCompare(a.created))
+  current=data.current
+  connect(study,current?.preparing&&active()?undefined:current?.id)
+  if(current){
+    localStorage.setItem("researchId",current.id)
+    env=current.baseline||env
+    if(current.baseline&&!inventory.some(i=>i.study===study))inventory.unshift(env)
+  }
+}
+function schedule(){
+  clearTimeout(poll)
+  if(!active())return
+  const stamp=version,id=current.id
+  poll=setTimeout(async()=>{
+    let data
+    try{
+      data=await api(endpoint(study)+"?id="+id)
+    }catch(e){
+      if(stamp!==version)return
+      if(e instanceof TypeError){
+        if(++pollFailures>=2)pollError=t("进度同步暂时中断，正在重连。当前显示上次读取的状态。","Reconnecting to the workbench. Showing the last known status.")
+      }else pollError=e.message
+      renderNotice()
+      schedule()
+      return
+    }
+    if(stamp!==version)return
+    pollFailures=0
+    pollError=""
+    renderNotice()
+    try{
+      const changed=JSON.stringify(data.current)!==JSON.stringify(current)
+      merge(data)
+      if(changed)paint(true)
+    }catch(e){notice(e.message)}
+    if(stamp===version)schedule()
+  },1500)
 }
 function update(data){
-  current=data.current
-  records=data.campaigns
-  clearTimeout(timer)
-  if(active())timer=setTimeout(()=>refresh(current.id,true).catch(e=>notice(e.message)),2400)
+  old=null
+  reading=""
+  batchId=""
+  merge(data)
+  objective=current?.request.goal||""
+  limits()
+  if(current?.limits||current?.design_settings)Object.assign(config,current.limits||current.design_settings)
+  schedule()
 }
-async function refresh(id,poll=false){
+async function pick(id){
+  const entry=records.find(r=>r.id===id)
+  if(!entry)return
+  loading=true
   const stamp=++version
-  const data=await get(endpoint()+"?"+new URLSearchParams(id?{id}:{initial:1}))
-  if(stamp!==version)return
-  if(!id){env=data.environment;sessions=data.sessions;reset()}
-  if(!poll) old=null
-  update(data)
-  if(!poll||["executor","memory"].includes(route)||!active())paint()
-}
-async function selectStudy(id){
-  study=id
-  clearTimeout(timer)
+  clearTimeout(poll)
   notice()
-  $("study").value=id
-  env=current=null
-  $("page").innerHTML='<p class="placeholder">读取基准和研究记忆…</p>'
-  await refresh()
-}
-async function boot(preferred){
-  if(location.hash==="#single"){location.replace("/classic#single");return}
-  const [data,opts]=await Promise.all([get("/api/environments"),get("/api/options")])
-  options=opts
-  $("study").innerHTML=data.items.map(e=>option(e.study,`${e.title} · ${e.date} · ${e.duration}h · ${e.zones} 热区 · ${e.study.slice(-6)}`)).join("")
-  if(data.items.length)await selectStudy(preferred||data.items[0].study)
-  else $("page").innerHTML='<div class="panel placeholder">暂无可用的 SET 基准，先选择模型和工况。</div>'
-}
-function fresh(from){
-  if(!env||pending)return
-  version++
-  clearTimeout(timer)
-  reset(from)
-  current=null
-  notice()
-  go("planner")
-}
-async function submit(action){
-  const body={action,campaign:current?.id}
-  if(action==="plan"){
-    const llm=options.planners[draft.llm]||{profile:"local",model:"reference"}
-    body.request={goal:draft.goal,grants:draft.grants,use_memory:draft.use_memory,model:llm.model,profile:llm.profile}
-  }else if(action==="design")body.limits=config
-  else if(action==="execute")body.digest=current.program_digest
-  const stamp=++version
-  pending=true
-  document.querySelectorAll("#new,#new-base,#campaign,#study,[data-act],#limits button").forEach(el=>el.disabled=true)
-  notice(({plan:"正在核验基准、读取记忆并生成假设…",design:"正在选择工具并检查实验契约…",execute:"正在核对契约并派发任务…",stop:"正在请求停止…"})[action],"busy")
   try{
-    const data=await get(endpoint(),body)
+    const data=await api(endpoint(entry.study)+"?id="+encodeURIComponent(id))
     if(stamp!==version)return
+    study=entry.study
+    env=data.current.baseline
     update(data)
-    notice()
-    go(({plan:"planner",design:"orchestrator",execute:"executor",stop:"executor"})[action])
-  }catch(e){notice(e.message)}
-  finally{
+    if(route==="executor"&&id===sessionStorage.getItem("batchOwner"))batchId=sessionStorage.getItem("batchId")
+  }finally{if(stamp===version){loading=false;schedule();paint()}}
+}
+function fresh(){
+  version++
+  clearTimeout(poll)
+  current=null
+  reading=""
+  localStorage.removeItem("researchId")
+  notice()
+  reset()
+  connect()
+  go("planner")
+  loadTargets()
+}
+async function submit(action,extra={}){
+  const body={action,campaign:current?.id,...extra}
+  const previous=study
+  version++
+  clearTimeout(poll)
+  pending=true
+  notice()
+  paint(true)
+  try{
+    let url=endpoint(study)
+    if(action==="plan"){
+      body.action="start_plan"
+      if(current)body.goal=objective
+      else{
+        const e=matched()
+        url=e?endpoint(e.study):"/api/research"
+        const llm=options.planners[draft.llm]||{profile:"local",model:"reference"}
+        body.name=draft.name??defaultName()
+        body.request={goal:draft.goal??defaultGoal(),grants:draft.grants,report_metrics:draft.metrics,
+          language:lang(),use_memory:true,model:llm.model,profile:llm.profile}
+        if(!e){
+          const {model_id,revision}=model()
+          body.conditions={model_id,revision,zones:draft.zones,weather_id:draft.weather,
+            outage_date:draft.date,start_hour:draft.hour,outage_hours:draft.duration}
+        }
+      }
+    }else if(action==="design"){
+      body.action="start_design"
+      body.limits=config
+    }else if(["execute","replay"].includes(action))body.digest=current.program_digest
+    const data=await api(url,body)
+    study=data.current.study
+    if(["pause","resume","stop"].includes(action))merge(data)
+    else update(data)
+    if(["plan","design","replay"].includes(action))$("workspace").scrollIntoView({block:"start"})
+  }catch(e){
+    study=previous
+    notice(e.message)
+    $("notice").scrollIntoView({block:"nearest"})
+    note("failed",{text:e.message,stage:action==="plan"?"planner":action==="design"?"orchestrator":"executor"})
+  }finally{
     pending=false
-    document.querySelectorAll("#new,#new-base,#campaign,#study").forEach(el=>el.disabled=false)
+    schedule()
     paint()
   }
 }
-document.addEventListener("click",async e=>{
-  const el=e.target.closest("button")
-  if(!el||pending)return
+function selectBatch(id){
+  batchId=id
+  sessionStorage.setItem("batchOwner",current.id)
+  sessionStorage.setItem("batchId",id)
+  paint()
+}
+document.addEventListener("submit",e=>{
+  e.preventDefault()
+  if(!busy()&&!active()&&["plan-form","limits"].includes(e.target.id)){
+    submit(e.target.id==="plan-form"?"plan":"design")
+  }
+})
+document.addEventListener("input",({target:el})=>{
+  if(el.id==="name"){draft.name=el.value;formState(false)}
+  if(el.id==="objective")objective=el.value
+  if(el.id==="goal"){draft.goal=el.value;formState(false)}
+  if(el.id==="filter"){draft.filter=el.value;filterZones()}
+  if(el.dataset.limit){
+    const key=el.dataset.limit
+    config[key]=key==="method"?el.value:Number(el.value)
+    estimate()
+  }
+})
+function readChecks(name){
+  return [...document.querySelectorAll(`input[name="${name}"]:checked`)].map(el=>el.value)
+}
+document.addEventListener("change",async({target:el})=>{
+  if(busy())return
   try{
-    if(el.dataset.pick){notice();await refresh(el.dataset.pick);return}
-    if(el.dataset.session){
-      const id=el.dataset.session
-      const data=await get(`/api/batches/${study}/research?session=${id}`)
-      if(data.current?.id===id){old=data;paint()}
+    if(el.id==="batch")return selectBatch(el.value)
+    if(el.id==="campaign"){
+      await pick(el.value)
+      if(utility())await refreshUsage()
       return
     }
-    const a=el.dataset.act
-    if(["all","none"].includes(a)){
-      draft.grants=a==="none"?[]:env.measures.filter(m=>m.enabled).map(m=>m.type)
-      paint()
-    }else if(a==="follow")fresh(current)
-    else if(a)await submit(a)
-  }catch(err){notice(err.message)}
+    if(!el.closest("#plan-form"))return
+    if(el.name==="grant"){draft.custom=true;draft.grants=readChecks("grant");formState(false);return}
+    if(el.name==="metric"){draft.metrics=readChecks("metric");formState(false);return}
+    if(el.id==="llm"){draft.llm=Number(el.value);return}
+    if(el.name==="zone")draft.zones=readChecks("zone")
+    else if(el.id==="model"){
+      Object.assign(draft,{model:el.value,zones:[],filter:"",custom:false})
+      draft.weather=model().weather_id
+      draft.date=defaultDate(draft.weather)
+      notice()
+      connect()
+      return await loadTargets()
+    }else if(["date","duration","hour"].includes(el.id)){
+      draft[el.id]=el.id==="duration"?Number(el.value):el.value
+    }else return
+    notice()
+    formState()
+    toolbar()
+  }catch(e){notice(e.message)}
 })
-document.addEventListener("input",e=>{
-  const t=e.target
-  if(t.dataset.limit){
-    config[t.dataset.limit]=t.dataset.limit==="method"?t.value:Number(t.value)
-    $("estimate").textContent=estimate()
-  }
-  if(t.id==="llm"){draft.llm=Number(t.value);$("disclosure").textContent=disclosure()}
-  if(t.id==="goal")draft.goal=t.value
-  if(t.id==="remember")draft.use_memory=t.checked
-  if(t.name==="grant"){
-    draft.grants=[...document.querySelectorAll("input[name=grant]:checked")].map(x=>x.value)
-    $("granted").textContent=`已选 ${draft.grants.length} 类`
-  }
-  const btn=document.querySelector("[data-act=plan]")
-  if(btn)btn.disabled=pending||!draft.grants.length||!draft.goal.trim()
-})
-document.addEventListener("submit",e=>{if(e.target.id==="limits"){e.preventDefault();if(!pending)submit("design")}})
-$("new").onclick=()=>fresh()
-$("campaign").onchange=e=>e.target.value?refresh(e.target.value).catch(e=>notice(e.message)):fresh()
-$("study").onchange=e=>selectStudy(e.target.value).catch(e=>notice(e.message))
-window.onhashchange=()=>{paint();window.scrollTo(0,0)}
-let pendingZones=0
-function zoneCount(){
-  $("selected").textContent=`已选 ${$("zones").querySelectorAll(":checked").length} 个`
-}
-async function target(){
-  const model=options.models[Number($("model").value)]
-  const key=++pendingZones
-  $("weather").innerHTML=options.weather.map(w=>option(w.id,w.name,w.id===model.weather_id)).join("")
-  $("zones").textContent="读取模型热区…"
-  $("filter").value=""
-  $("base-error").textContent=""
-  $("prepare").disabled=true
+document.addEventListener("click",async e=>{
+  const el=e.target.closest("button")
+  if(!el)return
+  if(el.id==="language-toggle"){toggleLanguage();paint(true);renderActivity();return}
+  if(busy()||!draft)return
+  const {act,pick:id,session}=el.dataset
   try{
-    const data=await get("/api/targets?"+new URLSearchParams({model_id:model.model_id,revision:model.revision}))
-    if(pendingZones!==key)return
-    $("zones").innerHTML=data.zones.map(z=>`<label class="check"><input type="checkbox" value="${esc(z)}" ${env?.model===model.revision&&Object.hasOwn(env.zones,z)?"checked":""}>${esc(z)}</label>`).join("")
-    zoneCount()
-    $("prepare").disabled=false
-  }catch(e){$("base-error").textContent=e.message}
-}
-$("new-base").onclick=()=>{
-  if(!options)return
-  $("model").innerHTML=options.models.map((m,i)=>option(i,m.title+" · "+m.revision,m.revision===env?.model)).join("")
-  $("date").value=env?.date||""
-  $("hour").value=env?.hour||"00"
-  $("duration").value=env?.duration||24
-  $("setup").showModal()
-  target()
-}
-$("model").onchange=target
-$("filter").oninput=e=>[...$("zones").children].forEach(l=>l.hidden=!l.textContent.toLowerCase().includes(e.target.value.toLowerCase()))
-$("zones").onchange=zoneCount
-$("clear").onclick=()=>{$("zones").querySelectorAll("input").forEach(el=>el.checked=false);zoneCount()}
-$("close").onclick=()=>$("setup").close()
-$("base-form").onsubmit=async e=>{
-  e.preventDefault()
-  const {model_id,revision}=options.models[Number($("model").value)]
-  const zones=[...$("zones").querySelectorAll(":checked")].map(x=>x.value)
-  if(!zones.length){$("base-error").textContent="至少选择一个评价热区。";return}
-  $("prepare").disabled=true
-  try{
-    const {id}=await get("/api/batches",{model_id,revision,zones,weather_id:$("weather").value,outage_date:$("date").value,
-      start_hour:$("hour").value,outage_hours:Number($("duration").value),max_rounds:1,resilience_index:"SET",policy:"reference"})
-    $("setup").close()
-    localStorage.setItem("preparingStudy",id)
-    watch(id)
-  }catch(err){$("base-error").textContent=err.message}
-  finally{$("prepare").disabled=false}
-}
-async function watch(id){
-  try{
-    const {state}=await get(`/api/batches/${encodeURIComponent(id)}?view=workbench`)
-    if(state.baseline_status==="ready"){
-      localStorage.removeItem("preparingStudy")
-      if(pending||active()){notice(`基准 ${id} 已就绪，刷新后可选。`,"busy");return}
-      await boot(id)
+    if(el.id==="new"){
       fresh()
-    }else if(state.baseline_status==="failed"||["interrupted","cancelled","failed"].includes(state.status)){
-      localStorage.removeItem("preparingStudy")
-      notice(state.error||"基准准备中断，可在单项工具中查看日志。")
-    }else{
-      if(!pending)notice(`基准 ${id} 正在准备，完成后会自动加载。`,"busy")
-      setTimeout(()=>watch(id),5000)
+      $("name")?.select()
+      return
     }
+    if(el.dataset.node){
+      selectNode(el.dataset.node)
+      paint()
+      $("page").querySelector(".node-title")?.scrollIntoView({block:"nearest"})
+      return
+    }
+    if(el.dataset.continue){
+      await pick(el.dataset.continue)
+      location.hash="planner"
+      return
+    }
+    if(id)return await pick(id)
+    if(session){
+      const stamp=++version
+      const sid=sessions.find(s=>s.id===session).study
+      const data=await api("/api/batches/"+sid+"/research?session="+encodeURIComponent(session))
+      if(stamp===version&&data.current?.id===session){old=data;paint();schedule()}
+    }
+    if(act==="view"){
+      reading=reading===route?"":route
+      paint()
+      $("report")?.scrollIntoView({block:"nearest"})
+      return
+    }
+    if(act==="refresh")return await refreshUsage()
+    if(act==="batch")return selectBatch(el.dataset.batch)
+    if(act==="replay")return await submit(act,{batch:selectedBatch().id,round:el.dataset.round?Number(el.dataset.round):null})
+    if(act?.startsWith("zones-")&&targets){
+      draft.zones=act==="zones-all"?[...targets.zones]:act==="zones-dorm"?dormRooms():[]
+      for(const input of $("zones").querySelectorAll("input"))input.checked=draft.zones.includes(input.value)
+      formState()
+      toolbar()
+    }
+    if(["all","none"].includes(act)){
+      draft.custom=true
+      draft.grants=act==="none"?[]:availableMeasures().map(m=>m.type)
+      formState()
+    }
+    if(["execute","stop","pause","resume"].includes(act))await submit(act)
   }catch(err){notice(err.message)}
+})
+let usageTimer
+async function refreshUsage(){
+  clearTimeout(usageTimer)
+  try{
+    const live=await loadUsage(familyId())
+    if(!utility())return
+    paint(true)
+    if(live)usageTimer=setTimeout(refreshUsage,5000)
+  }catch(e){notice(e.message)}
 }
-paint()
-boot().then(()=>{const id=localStorage.getItem("preparingStudy");if(id)watch(id)}).catch(err=>notice(err.message))
+function navigate(){
+  if(getRoute()==="orchestrator"&&current?.kind==="replay"&&!busy()){
+    const parent=records.find(r=>r.id===current.parent)
+    const source=records.find(r=>r.kind!=="replay"&&r.has_plan&&r.plan_id===parent?.plan_id)
+    if(source)pick(source.id).catch(e=>notice(e.message))
+  }
+  reading=""
+  clearTimeout(usageTimer)
+  paint()
+  if(utility())refreshUsage()
+}
+window.addEventListener("hashchange",navigate)
+async function boot(){
+  header()
+  renderActivity()
+  $("page").innerHTML=`<p class="loading-label">${t("读取研究条件…","Loading study conditions…")}</p>`
+  const data=await Promise.all([api("/api/environments"),api("/api/options"),api("/api/research")])
+  inventory=data[0].items
+  options=data[1]
+  if(!options.models.length){
+    $("page").textContent=t("未找到已登记的建筑模型和配套天气。","No registered model with matching weather is available.")
+    return
+  }
+  records=data[2].campaigns
+  sessions=data[2].sessions
+  const saved=records.find(r=>r.id===localStorage.getItem("researchId"))
+  const eligible=r=>route==="executor"?r.has_design:route==="orchestrator"?r.has_plan&&r.kind!=="replay":true
+  // A retry can finish in a different tab while this browser still remembers the failed plan.
+  const retry=route==="planner"&&saved?.status==="failed"&&!saved.has_plan&&
+    records.find(r=>r.parent===saved.id&&r.kind==="plan"&&r.has_plan)
+  const selected=retry||(saved&&eligible(saved)?saved:records.find(r=>eligible(r)&&(!saved||r.family===saved.family)))
+  study=inventory.find(modelFor)?.study||""
+  const initial=inventory.find(e=>e.study===study)
+  if(initial)env={...initial,zones:Object.fromEntries(initial.zone_ids.map(k=>[k,{}])),measures:[]}
+  reset()
+  if(selected)await pick(selected.id)
+  else await loadTargets()
+  if(utility())refreshUsage()
+}
+boot().catch(e=>notice(e.message))

@@ -5,12 +5,13 @@
     "taoyuan_20261210_121331",
     "taoyuan_20261217_031115",
     "taoyuan_20261227_r5",
-    "taoyuan_20261227_r6"
+    "taoyuan_20261227_r6",
+    "taoyuan_20261227_r7"
   ],
   "construction": "L1 Flat Concrete Roof Proxy",
   "material": "Roof Insulation Best-Practice Proxy",
   "baseline_thickness_m": 0.03,
-  "baseline_thickness_by_revision_m": {"taoyuan_20261227_r5": 0.02, "taoyuan_20261227_r6": 0.015},
+  "baseline_thickness_by_revision_m": {"taoyuan_20261227_r5": 0.02, "taoyuan_20261227_r6": 0.015, "taoyuan_20261227_r7": 0.015},
   "allowed_thickness_m": [
     0.05,
     0.075,
